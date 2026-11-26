@@ -1,92 +1,168 @@
 package variableeconomy.market.catalog;
 
-import variableeconomy.market.MarketSettings;
-import com.mojang.serialization.Codec;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.mojang.serialization.DataResult;
-import com.mojang.serialization.MapCodec;
-import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import variableeconomy.core.api.CoreApi;
+import variableeconomy.market.MarketSettings;
+import variableeconomy.market.stock.Overflow;
+import variableeconomy.market.stock.StockPolicy;
+import variableeconomy.market.stock.StockRules;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 
 /**
- * One listed item. Prices are in bits.
+ * One listed item, with every value resolved: what no catalog layer or class sets comes from the server config or a
+ * built-in default ({@link Fields}). Prices are in bits.
  *
- * @param basePrice      what the market pays per unit before the supply/demand factor and fee
- * @param markup         extra fraction charged when the market sells, e.g. 0.5 means buyers pay 150%
- * @param startStock     stock given to the item the first time it appears in the market's saved data; ignored for
- *                       unlimited items
- * @param unlimitedStock the market always has this item to sell and never stocks what players sell it
- * @param sellFee        fraction kept back from what the market pays (a money sink)
- * @param dynamic        whether the supply/demand factor moves for this item; if false it stays at 1.0
- * @param minBuyMarkup   unlimited items only: the lowest markup the buy price can fall to; empty means
- *                       {@code markup}
- * @param overrides      per-item replacements for the server config's pricing defaults
- * @param itemClass      the item class whose values filled the fields no catalog layer set, if any
+ * @param basePrice    what the market pays per unit before the supply/demand factor and fee
+ * @param markup       extra fraction charged when the market sells, e.g. 0.5 means buyers pay 150%
+ * @param sellFee      fraction kept back from what the market pays (a money sink)
+ * @param dynamic      whether the supply/demand factor moves for this item; if false it stays at 1.0
+ * @param minBuyMarkup unlimited items only: the lowest markup the buy price can fall to; empty means {@code markup}
+ * @param overrides    per-item replacements for the server config's supply-and-demand settings
+ * @param stock        the stock policy and its settings
+ * @param itemClass    the item class whose values filled the fields no catalog layer set, if any
  */
-public record CatalogEntry(Item item, ResourceLocation itemId, int basePrice, double markup, long startStock,
-                           boolean canSell, boolean canBuy, boolean unlimitedStock, double sellFee, boolean dynamic,
-                           Optional<Double> minBuyMarkup, Overrides overrides, Optional<ResourceLocation> itemClass) {
+public record CatalogEntry(Item item, ResourceLocation itemId, int basePrice, double markup, boolean canSell,
+                           boolean canBuy, double sellFee, boolean dynamic, Optional<Double> minBuyMarkup,
+                           Overrides overrides, StockRules stock, Optional<ResourceLocation> itemClass) {
 
+    /** The built-in markup, also the server config's default. */
     public static final double DEFAULT_MARKUP = 0.5;
 
-    /** Pricing settings an entry may override; empty means "use the server config". */
+    /** Supply-and-demand settings an entry may override; empty means "use the server config". */
     public record Overrides(Optional<Double> sellImpact, Optional<Double> buyImpact, Optional<Double> recovery,
                             Optional<Double> floor, Optional<Double> ceiling) {
         public static final Overrides NONE =
                 new Overrides(Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
-    /** A copy with a different unlimited flag. */
+    /**
+     * An entry with a finite or unlimited stock and the server config's other stock settings, as entries were before
+     * stock policies.
+     */
+    public CatalogEntry(Item item, ResourceLocation itemId, int basePrice, double markup, long startStock, boolean canSell,
+                        boolean canBuy, boolean unlimitedStock, double sellFee, boolean dynamic,
+                        Optional<Double> minBuyMarkup, Overrides overrides, Optional<ResourceLocation> itemClass) {
+        this(item, itemId, basePrice, markup, canSell, canBuy, sellFee, dynamic, minBuyMarkup, overrides,
+                defaultStock(unlimitedStock ? StockPolicy.UNLIMITED : StockPolicy.FINITE, startStock), itemClass);
+    }
+
+    /** Stock settings with this policy and start stock, and the server config's other values. */
+    public static StockRules defaultStock(StockPolicy policy, long startStock) {
+        long max = MarketSettings.maxStock();
+        return new StockRules(policy, startStock, MarketSettings.minStock(), max < 0 ? OptionalLong.empty() : OptionalLong.of(max),
+                OptionalLong.empty(), 0, MarketSettings.overflow());
+    }
+
+    /** Whether the market always has this item: its stock policy is {@code unlimited}. */
+    public boolean unlimitedStock() {
+        return stock.unlimited();
+    }
+
+    /** Stock given the first time the item appears in the market's saved data. */
+    public long startStock() {
+        return stock.startStock();
+    }
+
+    /** A copy with a different unlimited flag: {@code unlimited}, or else {@code finite}. */
     public CatalogEntry withUnlimitedStock(boolean unlimited) {
-        return new CatalogEntry(item, itemId, basePrice, markup, startStock, canSell, canBuy, unlimited, sellFee,
-                dynamic, minBuyMarkup, overrides, itemClass);
+        return withStock(stock.withPolicy(unlimited ? StockPolicy.UNLIMITED : StockPolicy.FINITE));
+    }
+
+    /** A copy with different stock settings. */
+    public CatalogEntry withStock(StockRules rules) {
+        return new CatalogEntry(item, itemId, basePrice, markup, canSell, canBuy, sellFee, dynamic, minBuyMarkup, overrides,
+                rules, itemClass);
     }
 
     /** A copy with different supply/demand settings. */
     public CatalogEntry withPricing(double sellFee, boolean dynamic, Optional<Double> minBuyMarkup, Overrides overrides) {
-        return new CatalogEntry(item, itemId, basePrice, markup, startStock, canSell, canBuy, unlimitedStock, sellFee,
-                dynamic, minBuyMarkup, overrides, itemClass);
+        return new CatalogEntry(item, itemId, basePrice, markup, canSell, canBuy, sellFee, dynamic, minBuyMarkup, overrides,
+                stock, itemClass);
     }
 
-    /** The JSON shape, before the item ID is resolved against the registry. */
-    record Raw(ResourceLocation item, int basePrice, double markup, long startStock, boolean canSell, boolean canBuy,
-               boolean unlimitedStock, double sellFee, boolean dynamic, Optional<Double> minBuyMarkup,
-               Optional<Double> sellImpact, Optional<Double> buyImpact, Optional<Double> recovery,
-               Optional<Double> floor, Optional<Double> ceiling) {
-        static final Codec<Raw> CODEC = RecordCodecBuilder.create(i -> i.group(
-                ResourceLocation.CODEC.fieldOf("item").forGetter(Raw::item),
-                Codec.intRange(1, Integer.MAX_VALUE).fieldOf("base_price").forGetter(Raw::basePrice),
-                Codec.doubleRange(0, 1000).optionalFieldOf("markup", DEFAULT_MARKUP).forGetter(Raw::markup),
-                Codec.LONG.optionalFieldOf("start_stock", 0L).forGetter(Raw::startStock),
-                Codec.BOOL.optionalFieldOf("can_sell", true).forGetter(Raw::canSell),
-                Codec.BOOL.optionalFieldOf("can_buy", true).forGetter(Raw::canBuy),
-                Codec.BOOL.optionalFieldOf("unlimited_stock", false).forGetter(Raw::unlimitedStock),
-                Codec.doubleRange(0, 0.99).optionalFieldOf("sell_fee", 0.0).forGetter(Raw::sellFee),
-                Codec.BOOL.optionalFieldOf("dynamic", true).forGetter(Raw::dynamic),
-                // A range, unlike a plain double, refuses NaN; resolve() checks > 0 and <= markup.
-                Codec.doubleRange(0, 1000).optionalFieldOf("min_buy_markup").forGetter(Raw::minBuyMarkup),
-                Codec.doubleRange(0, 0.5).optionalFieldOf("sell_impact").forGetter(Raw::sellImpact),
-                Codec.doubleRange(0, 0.5).optionalFieldOf("buy_impact").forGetter(Raw::buyImpact),
-                Codec.doubleRange(0, 1).optionalFieldOf("recovery").forGetter(Raw::recovery),
-                Codec.doubleRange(0.001, 1).optionalFieldOf("floor").forGetter(Raw::floor),
-                Codec.doubleRange(1, 1000).optionalFieldOf("ceiling").forGetter(Raw::ceiling)
-        ).apply(i, Raw::new));
-
-        /** Checks rules that span fields, then builds the entry. */
-        DataResult<CatalogEntry> resolve(Item resolved, Optional<ResourceLocation> itemClass) {
-            // Checked only when set explicitly: the default (= markup) is fine even when markup is 0.
-            if (minBuyMarkup.isPresent() && (minBuyMarkup.get() <= 0 || minBuyMarkup.get() > markup)) {
-                return DataResult.error(() -> "min_buy_markup must be > 0 and <= markup (" + markup + "), got "
-                        + minBuyMarkup.get());
+    /**
+     * Builds an entry from catalog JSON whose class values, if any, are already merged in. Every field is checked with
+     * {@link Fields#read}, then the rules between fields. Unknown fields are ignored. {@code entry} isn't changed.
+     */
+    static DataResult<CatalogEntry> fromJson(JsonObject entry, Item item, ResourceLocation itemId, Optional<ResourceLocation> itemClass) {
+        JsonObject json = Fields.normalise(entry.deepCopy(), warning -> { });
+        Map<String, Object> values = new HashMap<>();
+        for (Fields.Field field : Fields.ALL) {
+            JsonElement value = json.get(field.name());
+            if (value == null || field.kind() == Fields.Kind.CLASS) {
+                continue;
             }
-            return DataResult.success(new CatalogEntry(resolved, item, basePrice, markup, Math.max(0, startStock),
-                    canSell, canBuy, unlimitedStock, sellFee, dynamic, minBuyMarkup,
-                    new Overrides(sellImpact, buyImpact, recovery, floor, ceiling), itemClass));
+            DataResult<Object> read = Fields.read(field, value);
+            if (read.error().isPresent()) {
+                return DataResult.error(read.error().get().messageSupplier());
+            }
+            values.put(field.name(), read.result().orElseThrow());
         }
+        if (!values.containsKey("base_price")) {
+            return DataResult.error(() -> "base_price is missing");
+        }
+        double markup = (Double) values.getOrDefault("markup", MarketSettings.markup());
+        Optional<Double> minBuyMarkup = Optional.ofNullable((Double) values.get("min_buy_markup"));
+        // Checked only when set explicitly: the default (= markup) is fine even when markup is 0.
+        if (minBuyMarkup.isPresent() && (minBuyMarkup.get() <= 0 || minBuyMarkup.get() > markup)) {
+            return DataResult.error(() -> "min_buy_markup must be > 0 and <= markup (" + markup + "), got " + minBuyMarkup.get());
+        }
+
+        StockPolicy policy = StockPolicy.byId((String) values.getOrDefault("stock_policy", MarketSettings.stockPolicy().id()))
+                .orElseThrow();
+        long maxValue = (Long) values.getOrDefault("max_stock", MarketSettings.maxStock());
+        OptionalLong max = maxValue < 0 ? OptionalLong.empty() : OptionalLong.of(maxValue);
+        OptionalLong target = values.containsKey("target_stock") ? OptionalLong.of((Long) values.get("target_stock")) : OptionalLong.empty();
+        StockRules stock = new StockRules(policy,
+                (Long) values.getOrDefault("start_stock", MarketSettings.startStock()),
+                (Long) values.getOrDefault("min_stock", MarketSettings.minStock()),
+                max, target, (Long) values.getOrDefault("restock", 0L),
+                Overflow.byId((String) values.getOrDefault("overflow", MarketSettings.overflow().id())).orElseThrow());
+        Optional<String> stockProblem = stockProblem(stock);
+        if (stockProblem.isPresent()) {
+            return DataResult.error(stockProblem::get);
+        }
+
+        return DataResult.success(new CatalogEntry(item, itemId, (Integer) values.get("base_price"), markup,
+                (Boolean) values.getOrDefault("can_sell", MarketSettings.canSell()),
+                (Boolean) values.getOrDefault("can_buy", MarketSettings.canBuy()),
+                (Double) values.getOrDefault("sell_fee", MarketSettings.sellFee()),
+                (Boolean) values.getOrDefault("dynamic", MarketSettings.dynamic()),
+                minBuyMarkup,
+                new Overrides(Optional.ofNullable((Double) values.get("sell_impact")), Optional.ofNullable((Double) values.get("buy_impact")),
+                        Optional.ofNullable((Double) values.get("recovery")), Optional.ofNullable((Double) values.get("floor")),
+                        Optional.ofNullable((Double) values.get("ceiling"))),
+                stock, itemClass));
+    }
+
+    /**
+     * The rules between stock fields, checked only where the policy uses them, so changing the policy never makes an
+     * entry fail. Each message starts with the field at fault, then names {@code max_stock}.
+     */
+    static Optional<String> stockProblem(StockRules stock) {
+        if (stock.unlimited() || stock.maxStock().isEmpty()) {
+            return Optional.empty();
+        }
+        long max = stock.maxStock().getAsLong();
+        if (stock.policy() == StockPolicy.FINITE && stock.minStock() > max) {
+            return Optional.of("min_stock (" + stock.minStock() + ") must be no more than max_stock (" + max + ")");
+        }
+        if (stock.policy() == StockPolicy.FINITE && stock.targetStock().isPresent() && stock.targetStock().getAsLong() > max) {
+            return Optional.of("target_stock (" + stock.targetStock().getAsLong() + ") must be no more than max_stock (" + max + ")");
+        }
+        if (stock.startStock() > max) {
+            return Optional.of("start_stock (" + stock.startStock() + ") must be no more than max_stock (" + max + ")");
+        }
+        return Optional.empty();
     }
 
     /**

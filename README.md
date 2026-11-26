@@ -6,7 +6,8 @@ This repository is the **market**, an optional add-on for [Variable Economy](htt
 
 - **One market for the whole server.** Everything players sell goes into a shared stock that everyone buys from, at the same prices for every player.
 - **Prices that move.** Selling an item lowers its price and buying raises it. Prices drift back toward normal over time, and buying something and selling it straight back always loses a little, so there's no free profit.
-- **Item classes.** Groups of items share pricing behaviour: common resources stay stable, while rare items swing hard and recover slowly, so dumping a pile of something valuable doesn't pay.
+- **Stock your way.** Each item's stock is finite (with an optional minimum, maximum and slow restocking), supplied only by players, or unlimited.
+- **Item classes.** Groups of items share pricing and stock behaviour: common resources stay stable, while rare items swing hard and recover slowly, so dumping a pile of something valuable doesn't pay. Admins can make and change classes in game.
 - **The Market Terminal.** A craftable block that opens the market's screen: a searchable list with prices, stock and a price chart, Buy and Sell, your recent trades, and a **Selling box** for selling many different items at once. Players can also open it with `/market` if the server allows it.
 - **Prices in tooltips.** Any item the market buys shows what it pays, wherever the item appears.
 - **Built-in prices** for vanilla and 54 popular mods, each loading only if its mod is installed.
@@ -96,6 +97,7 @@ Admin commands need permission level 2, except the three that read and write fil
 | `/market admin info <item>` | Every value of an item, where each came from, and its stock. |
 | `/market admin tag <tag> setprice\|set\|unset\|remove\|revert\|info …`, `tags` | Tag rules: one change for every item in a tag, such as `minecraft:logs`. Most take `preview`. |
 | `/market admin classes` | The item classes, their values and how many items use each. |
+| `/market admin class create\|set\|unset\|rename\|delete\|info …` | Makes and changes item classes in game. |
 | `/market admin setstock <item> <qty>`, `clearstock <item>` | Sets or empties an item's stock. |
 | `/market admin resetprice <item>`, `all [preview]`, `tag <tag> [preview]` | Puts prices back to normal. |
 | `/market admin diagnose [page]` | Catalog problems and things worth checking, such as an item that sells for more than its ingredients cost. |

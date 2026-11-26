@@ -98,7 +98,7 @@ public final class AdminTests {
         for (String expected : List.of(
                 "  base_price = 32 [file " + MarketModule.DATA_NAMESPACE + ":example_catalog]",
                 "  markup = 0.5 [file " + MarketModule.DATA_NAMESPACE + ":example_catalog defaults]",
-                "  can_sell = true [default]",
+                "  can_sell = true [server config]",
                 "  min_buy_markup = 0.5 [same as markup]",
                 "  sell_impact = " + java.math.BigDecimal.valueOf(MarketConfig.sellImpact()).stripTrailingZeros().toPlainString()
                         + " [server config]")) {

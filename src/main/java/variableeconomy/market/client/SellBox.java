@@ -216,9 +216,18 @@ final class SellBox extends ScreenTab {
         }
         Item item = stack.getItem();
         int room = ClientMarketState.maxQuantity() - markedOf(item);
+        MarketPayloads.Row row = ClientMarketState.rows().get(BuiltInRegistries.ITEM.getKey(item));
+        boolean stockFull = false;
+        if (row != null && row.room().isPresent() && row.room().getAsLong() - markedOf(item) < room) {
+            // The market's stock is near its maximum: mark only what it still takes.
+            room = (int) Math.max(0, row.room().getAsLong() - markedOf(item));
+            stockFull = true;
+        }
         int add = Math.min(Math.min(amount, stack.getCount() - marked[slot]), room);
         if (add <= 0) {
-            if (room <= 0) {
+            if (stockFull) {
+                ClientMarketState.note(Component.translatable("screen.variable_economy_market.result.stock_full"), true);
+            } else if (room <= 0) {
                 ClientMarketState.note(Component.translatable("screen.variable_economy_market.sell_box.capped",
                         PriceFormat.amount(ClientMarketState.maxQuantity())), true);
             }
@@ -310,7 +319,10 @@ final class SellBox extends ScreenTab {
                 ? Component.translatable("screen.variable_economy_market.sell_box.confirm.empty")
                 : Component.translatable("screen.variable_economy_market.sell_box.confirm.tooltip",
                         PriceFormat.money(PriceFormat.amount(total)))));
-        confirmButton.active = !empty && !waiting;
+        confirmButton.active = !empty && !waiting && ClientMarketState.bulkSelling();
+        if (!ClientMarketState.bulkSelling()) {
+            confirmButton.setTooltip(Tooltip.create(Component.translatable("screen.variable_economy_market.sellbox.off")));
+        }
     }
 
     // ---- Input ---------------------------------------------------------------------------------------------

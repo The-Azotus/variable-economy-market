@@ -17,7 +17,7 @@ The screen fills most of the window, and the list shows as many items as fit. On
 | **Search box** | Type part of an item's name to filter the list. **`@create`** shows only one mod's items (by its name or ID, so `@farmer` finds Farmer's Delight). **`#ingots`** shows items with a matching tag; `#c:ingots` matches that tag's full ID. Combine words to narrow it down: `@create #plates`, or `iron ingot` (both words must match). A mod ID followed by `:`, such as `create:`, still works too. |
 | **Sort button** | Click to cycle the order: **Name**, **Cheapest** (lowest buy price first), **Best pay** (highest sell price first), **Stock** (most first). |
 | **Filter button** | Click to cycle what's shown: **All** (every item in stock), **Buyable** (in stock and for sale), **Sellable** (the market buys it), **Held** (you have some and the market buys it). Sold-out items the market buys still appear under **Sellable** and **Held**, so you can sell them. |
-| **Stock** | How many the market has. **∞** means it never runs out. **0** in red (under **Sellable** and **Held**) means it's sold out. |
+| **Stock** | How many the market has for sale. **∞** means it never runs out. **0** in red (under **Sellable** and **Held**) means it's sold out. Some items have a maximum the market holds; the panel then shows the stock as `12 / 64`. |
 | **Buy** | What the market charges you for one. Cheap items show decimals, such as **0.99**. **–** means the market doesn't sell this item. |
 | **Sell** | What the market pays you for one. **–** means the market doesn't buy this item. |
 | **Have** | How many you could sell right now. |
@@ -32,7 +32,7 @@ Click an item to select it. Set a quantity with the box and the **−** / **+** 
 
 These only fill in the quantity; you still click **Buy** or **Sell**. The text beside them says what limited the amount, for example *"All you can afford"* or *"640 of 1,000 (limit)"*. Otherwise it shows the order limit, and turns red if the quantity is over it.
 
-The **Buy** and **Sell** buttons show the total for that quantity; hover over one for the average price per item. They're greyed out if you can't afford the order, don't hold enough, don't have room, or the market is out of stock. You never get a worse deal than the button shows: if the price moves in your favour just as you click, the trade goes through at the better price; if it moves against you, nothing happens and the button shows the new total.
+The **Buy** and **Sell** buttons show the total for that quantity; hover over one for the average price per item. They're greyed out if you can't afford the order, don't hold enough, don't have room, the market is out of stock, or (for Sell) the market's stock of the item is full. **All** then offers only what the market still takes, and so does the Selling box. You never get a worse deal than the button shows: if the price moves in your favour just as you click, the trade goes through at the better price; if it moves against you, nothing happens and the button shows the new total.
 
 Next to the selected item, a small line shows its price over the last hour or so; the dotted line is the normal price. Hover over it for the low, the high and the current price. On a wide screen the panel also lists the item's buy and sell price, stock, how many you have, and its price as a percentage of normal (**Vs. base**).
 
@@ -93,7 +93,8 @@ If an item has no such line, the market doesn't buy it. To turn the line off, se
 | *Price changed from X to Y. Click again to confirm* | Someone else traded, or prices recovered, just as you clicked, and the new price is worse for you. Nothing was bought or sold. The button now shows the new total. |
 | *Sold N items for X* | The Selling box sold everything in it. If some items stayed in the box, the message says how many: hover over them to see why. |
 | *You don't have that many (enchanted, damaged or renamed copies don't count)* | You hold fewer plain copies than you tried to sell. |
-| *The market doesn't have that many in stock* | Try a smaller quantity. |
+| *The market doesn't have that many in stock* | Try a smaller quantity. The server may keep part of an item's stock back. |
+| *The market's stock of that item is full* | The market holds as many as it takes; sell fewer, or wait until players buy some. |
 | *Your bank account can't cover that* | Not enough money for this order. |
 | *Not enough room in your inventory* | Make space and try again. |
 | *The market does not buy this item* / *The market does not sell this item* | That direction is switched off for this item. |

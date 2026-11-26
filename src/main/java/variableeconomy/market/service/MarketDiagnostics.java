@@ -1,7 +1,13 @@
 package variableeconomy.market.service;
 
+import variableeconomy.market.pricing.PricingEngine;
 import com.google.gson.JsonObject;
 import variableeconomy.market.catalog.CatalogEntry;
+import variableeconomy.market.catalog.ItemClasses;
+import variableeconomy.market.MarketSettings;
+import variableeconomy.market.stock.StockPolicy;
+import variableeconomy.market.stock.StockRules;
+import java.util.Optional;
 import variableeconomy.market.catalog.FieldSource;
 import variableeconomy.market.catalog.MarketCatalog;
 import variableeconomy.market.data.MarketOverrides;
@@ -57,8 +63,8 @@ public final class MarketDiagnostics {
 
         for (CatalogEntry entry : entries) {
             ResourceLocation id = entry.itemId();
-            PriceModel.Inputs inputs = PriceModel.inputs(entry);
-            PriceModel.arbitrageRisk(inputs).ifPresent(reason -> findings.add(new Finding(Severity.WARNING,
+            PriceModel.Inputs inputs = PricingEngine.inputs(entry);
+            PricingEngine.arbitrageRisk(inputs).ifPresent(reason -> findings.add(new Finding(Severity.WARNING,
                     id + ": a round trip can make a profit (" + reason + ")")));
             if (!entry.unlimitedStock() && entry.canBuy() && !entry.canSell() && market.getStock(id) == 0) {
                 findings.add(new Finding(Severity.WARNING, id + " can never be bought: the market doesn't buy it, so its stock "
@@ -78,6 +84,7 @@ public final class MarketDiagnostics {
                 findings.add(new Finding(Severity.NOTE, id + " has unlimited stock and can be sold, so farms can sell it "
                         + "forever. Fine if intended; otherwise set can_sell false or a sell_fee"));
             }
+            stockFindings(entry, sources.apply(entry.item()), market.getStock(id), findings);
             if (!entry.canBuy() && !entry.canSell()) {
                 findings.add(new Finding(Severity.NOTE, id + " is listed but can be neither bought nor sold; "
                         + "/market admin remove takes it off the list"));
@@ -108,6 +115,12 @@ public final class MarketDiagnostics {
             }
         }
 
+        String defaultClass = MarketSettings.defaultClass();
+        if (!defaultClass.isEmpty() && ItemClasses.parseId(defaultClass).map(ItemClasses::resolve).flatMap(ItemClasses::get).isEmpty()) {
+            findings.add(new Finding(Severity.WARNING, "The server config's default_class \"" + defaultClass
+                    + "\" isn't a class, so entries naming no class get none (/market admin classes lists them)"));
+        }
+
         SortedSet<ResourceLocation> gone = unregisteredItems(market, overrides);
         if (!gone.isEmpty()) {
             findings.add(new Finding(Severity.NOTE, gone.size() + " item(s) with saved market data no longer exist in "
@@ -116,6 +129,31 @@ public final class MarketDiagnostics {
 
         findings.sort(Comparator.comparing(Finding::severity).thenComparing(Finding::message));
         return findings;
+    }
+
+    /** Stock fields set for an item whose policy ignores them, a restock with nowhere to stop, and stock above the maximum. */
+    private static void stockFindings(CatalogEntry entry, Map<String, List<FieldSource>> sources, long stored, List<Finding> findings) {
+        StockRules rules = entry.stock();
+        Optional<ItemClasses.ItemClass> itemClass = entry.itemClass().flatMap(ItemClasses::get);
+        List<String> ignored = switch (rules.policy()) {
+            case FINITE -> List.of();
+            case PLAYER_SUPPLIED -> List.of("min_stock", "target_stock", "restock");
+            case UNLIMITED -> List.of("start_stock", "min_stock", "max_stock", "target_stock", "restock", "overflow");
+        };
+        List<String> set = ignored.stream()
+                .filter(field -> sources.containsKey(field) || itemClass.map(c -> c.sets(field)).orElse(false)).toList();
+        if (!set.isEmpty()) {
+            findings.add(new Finding(Severity.WARNING, entry.itemId() + " is " + rules.policy().id() + ", which ignores "
+                    + String.join(", ", set)));
+        }
+        if (rules.policy() == StockPolicy.FINITE && rules.restock() > 0 && rules.targetStock().isEmpty()) {
+            findings.add(new Finding(Severity.WARNING, entry.itemId() + " has restock " + rules.restock()
+                    + " but no target_stock, so it never restocks"));
+        }
+        if (!rules.unlimited() && rules.maxStock().isPresent() && stored > rules.maxStock().getAsLong()) {
+            findings.add(new Finding(Severity.NOTE, entry.itemId() + " holds " + stored + ", above its max_stock "
+                    + rules.maxStock().getAsLong() + ": no sale adds to it until players buy it below that"));
+        }
     }
 
     /**

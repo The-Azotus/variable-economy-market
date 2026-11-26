@@ -100,7 +100,9 @@ public final class CatalogImport {
             JsonObject json = new JsonObject();
             json.addProperty("item", id.toString());
             String error = putPrice(json, price);
-            for (Map.Entry<String, CatalogColumns.Kind> field : CatalogColumns.OPTIONAL_FIELDS.entrySet()) {
+            Map<String, CatalogColumns.Kind> columns = new java.util.LinkedHashMap<>(CatalogColumns.OPTIONAL_FIELDS);
+            columns.putAll(CatalogColumns.IMPORT_ALIASES);
+            for (Map.Entry<String, CatalogColumns.Kind> field : columns.entrySet()) {
                 if (error != null) {
                     break;
                 }

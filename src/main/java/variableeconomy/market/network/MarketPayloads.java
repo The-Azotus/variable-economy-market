@@ -57,18 +57,36 @@ public final class MarketPayloads {
 
     /**
      * One listed item as every player sees it. The client prices orders itself from {@code inputs} and
-     * {@code factor} with the same {@link PriceModel} the server uses. {@code stock} is empty for unlimited items.
+     * {@code factor} with the same {@link PriceModel} the server uses. {@code stock} is what players can buy, empty for
+     * unlimited items; {@code room} is how many more the market takes before refusing a sale, empty for no limit;
+     * {@code maxStock} is the item's maximum stock, empty for none.
      */
     public record Row(ResourceLocation item, boolean canSell, boolean canBuy, OptionalLong stock,
-                      PriceModel.Inputs inputs, double factor) {
-        public static final StreamCodec<ByteBuf, Row> CODEC = StreamCodec.composite(
-                ResourceLocation.STREAM_CODEC, Row::item,
-                ByteBufCodecs.BOOL, Row::canSell,
-                ByteBufCodecs.BOOL, Row::canBuy,
-                STOCK_CODEC, Row::stock,
-                INPUTS_CODEC, Row::inputs,
-                ByteBufCodecs.DOUBLE, Row::factor,
-                Row::new);
+                      PriceModel.Inputs inputs, double factor, OptionalLong room, OptionalLong maxStock) {
+        public static final StreamCodec<ByteBuf, Row> CODEC = StreamCodec.of(
+                (buf, row) -> {
+                    ResourceLocation.STREAM_CODEC.encode(buf, row.item());
+                    buf.writeBoolean(row.canSell());
+                    buf.writeBoolean(row.canBuy());
+                    STOCK_CODEC.encode(buf, row.stock());
+                    INPUTS_CODEC.encode(buf, row.inputs());
+                    buf.writeDouble(row.factor());
+                    STOCK_CODEC.encode(buf, row.room());
+                    STOCK_CODEC.encode(buf, row.maxStock());
+                },
+                buf -> new Row(ResourceLocation.STREAM_CODEC.decode(buf), buf.readBoolean(), buf.readBoolean(),
+                        STOCK_CODEC.decode(buf), INPUTS_CODEC.decode(buf), buf.readDouble(), STOCK_CODEC.decode(buf),
+                        STOCK_CODEC.decode(buf)));
+
+        /** A row with no stock limits beyond {@code stock}. */
+        public Row(ResourceLocation item, boolean canSell, boolean canBuy, OptionalLong stock, PriceModel.Inputs inputs, double factor) {
+            this(item, canSell, canBuy, stock, inputs, factor, OptionalLong.empty(), OptionalLong.empty());
+        }
+
+        /** Whether the market takes {@code qty} more right now. */
+        public boolean hasRoom(long qty) {
+            return room.isEmpty() || room.getAsLong() >= qty;
+        }
 
         public boolean unlimited() {
             return stock.isEmpty();
@@ -190,11 +208,12 @@ public final class MarketPayloads {
      * Server to client: the whole catalog, sent on joining, when the screen opens and after the catalog changes, with
      * the server's order limit so the screen can stop an oversized order before it is sent.
      */
-    public record Snapshot(List<Row> rows, int maxQuantity) implements CustomPacketPayload {
+    public record Snapshot(List<Row> rows, int maxQuantity, boolean bulkSelling) implements CustomPacketPayload {
         public static final Type<Snapshot> TYPE = payloadType("snapshot");
         public static final StreamCodec<RegistryFriendlyByteBuf, Snapshot> CODEC = StreamCodec.composite(
                 ROWS_CODEC, Snapshot::rows,
                 ByteBufCodecs.VAR_INT, Snapshot::maxQuantity,
+                ByteBufCodecs.BOOL, Snapshot::bulkSelling,
                 Snapshot::new);
 
         @Override

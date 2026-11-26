@@ -224,7 +224,7 @@ A `MarketQuote` holds:
 | `basePrice` | Its base price from the catalog. |
 | `sellPrice` | What the market pays for the next unit. |
 | `buyPrice` | What the market charges for the next unit. |
-| `stock` | How many the market holds, as an `OptionalLong`; empty for unlimited stock. |
+| `stock` | How many players can buy now, as an `OptionalLong`: the stock above the item's `min_stock`; empty for unlimited stock. |
 | `canSell`, `canBuy` | Whether players may sell it to the market, and buy it from the market. |
 | `factor` | The supply-and-demand factor: 1.0 is the base price, lower after players sell, higher after they buy. |
 | `itemClass` | The [item class](admin-guide.md#item-classes) the catalog gives the item, such as `variable_economy:common_resource`, as an `Optional<ResourceLocation>`; empty if it has none. |
@@ -275,7 +275,8 @@ Never pay the market's sell price, or any price of your own, for items the marke
 | `SELL_DISABLED` | `sell` | The market doesn't buy this item (`can_sell: false`). |
 | `BUY_DISABLED` | `buy` | The market doesn't sell this item (`can_buy: false`). |
 | `NOT_ENOUGH_ITEMS` | `sell` | The player's main inventory holds fewer plain copies than asked. |
-| `NO_STOCK` | `buy` | The market holds fewer than asked. |
+| `NO_STOCK` | `buy` | The market has fewer than asked for sale (above its `min_stock`, if it keeps one). |
+| `STOCK_FULL` | `sell` | The market's stock of the item is at its `max_stock`, and the item refuses more. |
 | `NO_SPACE` | `buy` | The items wouldn't fit in the player's main inventory. |
 | `NO_FUNDS` | `buy` | The account can't cover it. |
 | `TOO_LARGE` | `sell`, `buy` | A quantity above `max_quantity_per_request`, a total too large to count, or a sale that would push stock or a balance past what it can hold. |
@@ -397,6 +398,11 @@ Its prices ship in its jar at `data/questcoins/market/questcoins.json`, as in [P
 ## Changelog
 
 The market's API changes. Core's are in [core's add-on guide](https://github.com/The-Azotus/variable-economy-core/blob/main/docs/api.md).
+
+- **Unreleased:**
+  - New `MarketResult.STOCK_FULL`: a sale refused because the item's stock is at its `max_stock`. Treat values you don't know as "didn't happen", as before.
+  - `MarketQuote.stock` is what players can buy: the stock above the item's `min_stock` (the same as before for items without one).
+  - With the server's `partial_purchases` on, `buy` of more than is in stock buys what there is; `TradeResult.quantity` says how many.
 
 - **0.6.2 (2026-11-23):** requires core 0.6.3 or a later 0.6.x.
   - A dead player can't trade: `sell` and `buy` answer `NOT_ALLOWED` and change nothing.

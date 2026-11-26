@@ -26,21 +26,20 @@ final class CatalogColumns {
      */
     static final Map<String, Kind> OPTIONAL_FIELDS = new LinkedHashMap<>();
 
+    /** Columns the import also reads, under an older name: {@code unlimited_stock} for {@code stock_policy}. */
+    static final Map<String, Kind> IMPORT_ALIASES = Map.of(variableeconomy.market.catalog.Fields.UNLIMITED_STOCK, Kind.BOOLEAN);
+
     static {
-        OPTIONAL_FIELDS.put("class", Kind.TEXT);
-        OPTIONAL_FIELDS.put("unlimited_stock", Kind.BOOLEAN);
-        OPTIONAL_FIELDS.put("markup", Kind.DECIMAL);
-        OPTIONAL_FIELDS.put("min_buy_markup", Kind.DECIMAL);
-        OPTIONAL_FIELDS.put("sell_fee", Kind.DECIMAL);
-        OPTIONAL_FIELDS.put("can_sell", Kind.BOOLEAN);
-        OPTIONAL_FIELDS.put("can_buy", Kind.BOOLEAN);
-        OPTIONAL_FIELDS.put("start_stock", Kind.WHOLE_NUMBER);
-        OPTIONAL_FIELDS.put("dynamic", Kind.BOOLEAN);
-        OPTIONAL_FIELDS.put("sell_impact", Kind.DECIMAL);
-        OPTIONAL_FIELDS.put("buy_impact", Kind.DECIMAL);
-        OPTIONAL_FIELDS.put("recovery", Kind.DECIMAL);
-        OPTIONAL_FIELDS.put("floor", Kind.DECIMAL);
-        OPTIONAL_FIELDS.put("ceiling", Kind.DECIMAL);
+        for (variableeconomy.market.catalog.Fields.Field field : variableeconomy.market.catalog.Fields.ALL) {
+            if (!field.name().equals(BASE_PRICE)) {
+                OPTIONAL_FIELDS.put(field.name(), switch (field.kind()) {
+                    case BOOLEAN -> Kind.BOOLEAN;
+                    case WHOLE, LONG -> Kind.WHOLE_NUMBER;
+                    case DECIMAL -> Kind.DECIMAL;
+                    case CLASS, CHOICE -> Kind.TEXT;
+                });
+            }
+        }
     }
 
     static final List<String> HEADER;

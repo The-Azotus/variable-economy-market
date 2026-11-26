@@ -19,13 +19,13 @@ The market adds the Market Terminal, catalogs and prices, price tooltips and `/m
 
 The market is owned by the server. Players sell items to it and buy items from it, and all money moves through their bank accounts (core's bank: see [core's admin guide](https://github.com/The-Azotus/variable-economy-core/blob/main/docs/admin-guide.md)). Every player sees the same prices and the same stock. The market never pays out or takes coins.
 
-- **Stock.** Items players sell go into one shared stock, and players buy from that stock. Items marked *unlimited* are always in stock instead.
+- **Stock.** Items players sell go into one shared stock, and players buy from that stock. Each item's [stock policy](#stock-policies) says how: a finite stock, a stock only players supply, or unlimited.
 - **Prices.** Each item has a base price. The market pays a little less than the going rate and charges a markup on top.
 - **Supply and demand.** Selling an item pushes its price down and buying pushes it up. Prices drift back toward base over time.
 
 **Where an item's settings come from**, weakest to strongest:
 
-1. **Built-in defaults and the server config.** The fixed defaults are `markup` 0.5, `sell_fee` 0, `can_sell` and `can_buy` true, `start_stock` 0, `unlimited_stock` false, `dynamic` true, and `min_buy_markup` equal to `markup`. Supply and demand (`sell_impact`, `buy_impact`, `recovery`, `floor`, `ceiling`) take their defaults from the market's server config, `config/variable_economy_market-server.toml`. `info` shows these as `[default]`, `[same as markup]` or `[server config]`.
+1. **The server config**, `config/variable_economy_market-server.toml`: the default of almost every field (see [Server config](#server-config)), out of the box `markup` 0.5, `sell_fee` 0, `can_sell`, `can_buy` and `dynamic` true, `stock_policy` finite with no limits, and today's supply-and-demand values. `min_buy_markup` follows `markup`, and `restock` is 0. `info` shows these as `[server config]`, `[same as markup]` or `[default]`.
 2. **The item's [class](#item-classes)**, such as `rare_resource`.
 3. **The catalog file's `defaults` block.**
 4. **The item's catalog entry**: JSON in a datapack or the [config folder](#the-config-folder-prices-for-every-world), including the built-in prices and what the spreadsheet import writes. When several files list one item, each higher file changes only the fields it sets (see [Changing a built-in price](#changing-a-built-in-price)).
@@ -368,6 +368,21 @@ Refer to it as `<namespace>:<name>`. A name without a namespace, such as `rare_r
 - **Keeping it fair:** keep `sell_impact` and `buy_impact` equal, and below `markup`. Even equal impacts, if large, can let a player sell a batch and buy it back for less; `/market admin diagnose` warns about any item where that's possible. All the built-in classes pass.
 - `/market admin classes` lists every class, its values and how many listed items use it.
 
+#### Changing classes in game
+
+Classes can also be made and changed by command (operator level 2), saved with the world and included in [backups](#backups-and-restoring):
+
+| Command | What it does |
+| --- | --- |
+| `/market admin class create <name> [description]` | Makes an empty class, or brings back a deleted class file. |
+| `/market admin class set <name> <field> <value>` | Sets a field, as in a class file. On a class from a file, it changes only that field; the file's other values stay. |
+| `/market admin class unset <name> <field>` | Drops your value, so the file's applies again. |
+| `/market admin class rename <name> <new name>` | Renames a class. Files, tag rules and edits naming the old name keep finding it (tag rules and item edits are rewritten to the new name). With the [contracts add-on](https://github.com/The-Azotus/variable-economy-contracts), contract definitions that ask for the old name need changing. |
+| `/market admin class delete <name> [confirm]` | Deletes a class. If listed items use it, it asks for `confirm`; they then load as if they named no class (or `default_class`). |
+| `/market admin class info <name>` | Each value, and whether it comes from the file or was set in game. |
+
+Like item edits, a class change is checked against every item it touches: if any listed item would break a rule (a class `max_stock` below an item's `start_stock`, say), nothing changes and the items are named.
+
 ### Editing prices in game
 
 These commands need operator level 2. Items can be typed with tab completion, such as `minecraft:iron_ingot`.
@@ -446,6 +461,26 @@ A damaged backup (unreadable, or with a negative stock, a missing field, and so 
 
 Automatic backups (taken before a restore or a prune) are kept up to the newest 20; older automatic ones are deleted. Backups you make yourself are never deleted.
 
+## Stock policies
+
+Every listed item has a `stock_policy`:
+
+| Policy | Players buy | Players sell | Restocks |
+| --- | --- | --- | --- |
+| `finite` (the default) | from the stock, down to `min_stock` | into the stock, up to `max_stock` | with `restock` and `target_stock` |
+| `player_supplied` | from the stock, all of it | into the stock, up to `max_stock` | never |
+| `unlimited` | always; the stock isn't used | the items leave the game | — |
+
+- **`start_stock`** is given the first time an item is listed (finite and player-supplied). Later changes don't touch an existing stock; use `/market admin setstock`.
+- **`max_stock`** (−1, the default, for no limit) caps the stock. `overflow` says what a sale above it does: `refuse` (the default) refuses the sale, so nothing changes and the screen greys out Sell; `destroy` pays for every unit and the stock stops at the maximum. A stock an admin set above the maximum is never lowered by a sale.
+- **`min_stock`** (finite only) is kept back: players can buy only what's above it, and the screen shows only that.
+- **`restock`** and **`target_stock`** (finite only): at each recovery step (`interval_ticks`, one minute by default) the stock grows by `restock` units until it reaches `target_stock`. It only ever goes up, and creates items, never money. `target_stock` can't be above `max_stock`.
+- `min_stock`, `target_stock` and `start_stock` must be no more than `max_stock` when there is one; these are checked only where the policy uses them, so switching policy never makes an item fail. A field the policy ignores (`min_stock` on a player-supplied item, say) is listed by `/market admin diagnose`.
+- Pricing works the same under every policy. Only `unlimited` changes it: buying never moves an unlimited item's price, and `min_buy_markup` applies.
+- `unlimited_stock: true` is the older way to write `stock_policy: unlimited` (and `false`, `finite`). It still works everywhere; where one layer sets both, `stock_policy` wins with a warning.
+
+With the server config's `transactions.partial_purchases` on, a purchase of more than there is buys what there is instead of being refused.
+
 ## Catalog fields
 
 Prices are whole numbers of **bits**, the unit of core's bank and coins. These fields are used in catalog files, spreadsheet columns and `/market admin set`.
@@ -453,16 +488,21 @@ Prices are whole numbers of **bits**, the unit of core's bank and coins. These f
 | Field | Default | What it does |
 | --- | --- | --- |
 | `item` | *required* | The exact item ID, such as `minecraft:iron_ingot`. Enchanted, damaged or renamed copies are never accepted (apart from data listed in the `ignored_components` setting of core's server config, `config/variable_economy-server.toml`). |
-| `class` | none | An [item class](#item-classes) that fills in the fields nothing else sets, such as `rare_resource`. |
+| `class` | server config `default_class` (none) | An [item class](#item-classes) that fills in the fields nothing else sets, such as `rare_resource`. |
 | `replace` | `false` | Catalog files only: `true` starts the entry over instead of changing only the fields it sets on an entry from a lower file. See [Catalog files](#catalog-files). |
 | `base_price` | *required*, unless a lower file already lists the item ([Changing a built-in price](#changing-a-built-in-price)) | What the market pays for one unit at normal supply, in bits. At least 1; 0 or below means "not priced yet". |
-| `markup` | `0.5` | Added on top when the market sells. `0.5` means buyers pay 150% of base. 0 to 1000. |
-| `sell_fee` | `0.0` | Fraction kept back from what the market pays, such as `0.1` for 10%. Nobody receives it; it's a money sink. 0 to 0.99. |
-| `can_sell` | `true` | Whether players may sell this item to the market. |
-| `can_buy` | `true` | Whether players may buy this item from the market. |
-| `start_stock` | `0` | Stock the market starts with, given only the first time the item appears. Later changes don't affect existing stock; use `/market admin setstock`. Ignored for unlimited items. |
-| `unlimited_stock` | `false` | The market always has this item to sell, and items sold to it simply disappear. Good for common resources. |
-| `dynamic` | `true` | Whether supply and demand move this item's price. `false` keeps it fixed at base. |
+| `markup` | server config (`0.5`) | Added on top when the market sells. `0.5` means buyers pay 150% of base. 0 to 1000. |
+| `sell_fee` | server config (`0.0`) | Fraction kept back from what the market pays, such as `0.1` for 10%. Nobody receives it; it's a money sink. 0 to 0.99. |
+| `can_sell` | server config (`true`) | Whether players may sell this item to the market. |
+| `can_buy` | server config (`true`) | Whether players may buy this item from the market. |
+| `stock_policy` | server config (`finite`) | `finite`, `player_supplied` or `unlimited`; see [Stock policies](#stock-policies). `unlimited_stock: true` is the older name for `unlimited`. |
+| `start_stock` | server config (`0`) | Stock given only the first time the item appears. Later changes don't affect existing stock; use `/market admin setstock`. |
+| `min_stock` | server config (`0`) | Finite only: kept back from buyers. |
+| `max_stock` | server config (`-1`, no limit) | The most the market holds. |
+| `overflow` | server config (`refuse`) | What a sale above `max_stock` does: `refuse` or `destroy`. |
+| `target_stock` | none | Finite only: restocking stops here. |
+| `restock` | `0` | Finite only: units added at each recovery step, up to `target_stock`. |
+| `dynamic` | server config (`true`) | Whether supply and demand move this item's price. `false` keeps it fixed at base. |
 | `min_buy_markup` | same as `markup` | Unlimited items only: the lowest markup the buy price can fall to as players sell the item. If you set it, it must be above 0 and no higher than `markup`. |
 | `sell_impact` | server config | How much each unit sold lowers the price. See [Supply and demand](#supply-and-demand). |
 | `buy_impact` | server config | How much each unit bought raises the price. |
@@ -513,7 +553,7 @@ With the market installed, every player's item tooltips show what the market pay
 
 ## Server config
 
-The market's server config is `config/variable_economy_market-server.toml`, created on first start. Changes apply when you save the file: prices are recalculated, the round-trip check runs again (see [Keeping it fair](#supply-and-demand)), and open screens and tooltips get the new prices and order limit. Changing `interval_ticks` while the server runs re-counts the recovery steps of every price that is away from base, so those prices jump once to where the new interval would have brought them. A key such as `pricing.floor` is `floor` in the file's `[pricing]` section. Catalog entries can override everything in `[pricing]` except `interval_ticks`.
+The market's server config is `config/variable_economy_market-server.toml`, created on first start. Changes apply when you save the file: prices are recalculated, the round-trip check runs again (see [Keeping it fair](#supply-and-demand)), and open screens and tooltips get the new prices and order limit. Changing `interval_ticks` while the server runs re-counts the recovery steps of every price that is away from base, so those prices jump once to where the new interval would have brought them. A key such as `pricing.floor` is `floor` in the file's `[pricing]` section. Catalog entries can override everything in `[pricing]` except `interval_ticks`, and every value in `[defaults]` and `[stock]`.
 
 | Option | Default | Range | What it does |
 | --- | --- | --- | --- |
@@ -525,6 +565,15 @@ The market's server config is `config/variable_economy_market-server.toml`, crea
 | `pricing.interval_ticks` | 1200 | 1 – 1,728,000 | Game ticks between recovery steps. 20 ticks is 1 second. |
 | `pricing.floor` | 0.2 | 0.001 – 1 | Lowest factor selling can reach. |
 | `pricing.ceiling` | 5.0 | 1 – 1000 | Highest factor buying can reach. |
+| `defaults.markup`, `defaults.sell_fee` | 0.5, 0.0 | as the fields | The markup and sell fee of items nothing else sets them for. |
+| `defaults.can_sell`, `defaults.can_buy`, `defaults.dynamic` | true | | The same for these fields. |
+| `defaults.default_class` | `""` | a class name | The class of entries that name none. Empty for none. |
+| `stock.policy` | `FINITE` | `FINITE`, `PLAYER_SUPPLIED`, `UNLIMITED` | The default [stock policy](#stock-policies). |
+| `stock.start_stock`, `stock.min_stock` | 0 | 0 or more | Their defaults. |
+| `stock.max_stock` | -1 | -1 or more | The default maximum stock; -1 for none. |
+| `stock.overflow` | `REFUSE` | `REFUSE`, `DESTROY` | What a sale above the maximum does. |
+| `transactions.partial_purchases` | false | | A purchase above the stock buys what there is instead of being refused. |
+| `transactions.bulk_selling` | true | | Whether players may use the Selling box. |
 
 Which item data doesn't stop a copy counting as plain, for market sales and the sell-price tooltips, is core's `ignored_components` setting, in `config/variable_economy-server.toml` (by default `["relics:data"]`, so relics can be sold). The data is lost with the sold item; bought items always come fresh.
 
@@ -535,7 +584,7 @@ Which item data doesn't stop a copy counting as plain, for market sales and the 
 | `/market` | everyone* | Opens the Market Terminal's screen. |
 | `/market stock [item]`, `/market price <item>` | everyone* | Without an item, lists the items in stock (finite stock above 0; unlimited items aren't listed). With one, shows its stock; `price` shows its prices and price factor. |
 | `/market sell <item> <qty>`, `/market buy <item> <qty>` | everyone* | Trades without the screen, at whatever the price is when the command runs. Unlike the screen, there's no "price changed, confirm again" step. Use `BLOCK_ONLY` if you don't want players trading this way. |
-| `/market admin setstock <item> <qty>` | 2 | Sets an item's stock. Refused for unlimited items. |
+| `/market admin setstock <item> <qty>` | 2 | Sets an item's stock. Refused for unlimited items; allowed above `max_stock`, with a warning. |
 | `/market admin clearstock <item>` | 2 | Empties an item's stock. |
 | `/market admin resetprice <item>`, `all [preview]` or `tag <tag> [preview]` | 2 | Puts price factors back to 1.0. |
 | `/market admin setprice`, `set`, `unset`, `remove`, `revert`, `info` | 2 | In-game editing; see [Editing prices in game](#editing-prices-in-game). |
@@ -544,7 +593,8 @@ Which item data doesn't stop a copy counting as plain, for market sales and the 
 | `/market admin backup`, `/market admin backups` | 2 | Saves, or lists, backups of stock, prices and edits; see [Backups](#backups-and-restoring). |
 | `/market admin restore <name> <stock\|prices\|edits\|all> [confirm]` | 2 | Shows what restoring would change, then restores with `confirm`. |
 | `/market admin tag <tag> ...`, `/market admin tags` | 2 | Tag rules; see [Tag rules](#tag-rules-pricing-many-items-at-once). |
-| `/market admin classes` | 2 | Lists the [item classes](#item-classes), their values and how many listed items use each. In game, click a class's values to copy it as a class file. |
+| `/market admin classes` | 2 | Lists the [item classes](#item-classes), their values and how many listed items use each, which were made or edited in game, and renamed and deleted ones. In game, click a class's values to copy it as a class file. |
+| `/market admin class create\|set\|unset\|rename\|delete\|info ...` | 2 | Changes classes in game; see [Changing classes in game](#changing-classes-in-game). |
 | `/market admin reload` | 2 | Re-reads the catalog files. Stock and in-game edits are untouched. |
 | `/market admin stats [item]` | 2 | Money created and removed by the market, and items moved; see [Where the money goes](#where-the-money-goes). |
 | `/market admin export [modid]` | 4 | Writes `items.csv` and templates to `config/variable_economy/exports/<timestamp>/`. |
@@ -563,7 +613,7 @@ Which item data doesn't stop a copy counting as plain, for market sales and the 
 | `mod_id`, `display_name`, `max_stack_size`, `in_catalog` | No | For your reference while pricing. |
 | `base_price` | Yes, required | Whole number, 1 or more. Blank means "don't import this row". |
 | `class` | Yes | An [item class](#item-classes), such as `rare_resource`. Blank means none. |
-| `unlimited_stock`, `markup`, `min_buy_markup`, `sell_fee`, `can_sell`, `can_buy`, `start_stock`, `dynamic` | Yes | Blank means "use the class's value, or else the default". |
+| `markup`, `sell_fee`, `can_sell`, `can_buy`, `stock_policy`, `start_stock`, `min_stock`, `max_stock`, `overflow`, `target_stock`, `restock`, `dynamic`, `min_buy_markup` | Yes | Blank means "use the class's value, or else the default". An `unlimited_stock` column (`true`/`false`), from older exports, still imports. |
 | `sell_impact`, `buy_impact`, `recovery`, `floor`, `ceiling` | Yes | Per-item overrides; blank means "use the class's value, or else the server config". |
 
 The importer is forgiving about how the file was saved:
@@ -579,7 +629,7 @@ The importer is forgiving about how the file was saved:
 - the item ID isn't a real item,
 - `base_price` isn't a whole number of 1 or more,
 - a value is out of range or unreadable,
-- `min_buy_markup` breaks its rule, or
+- `min_buy_markup` or a stock limit breaks its rule, or
 - the same item appears twice.
 
 The rest of the file still imports. The first 15 reasons appear in chat, and all of them in the server log.
@@ -590,9 +640,9 @@ The rest of the file still imports. The first 15 reasons appear in chat, and all
 | --- | --- |
 | `N unpriced market entries (base_price 0 or below) skipped` | Template entries still waiting for a price. Harmless. |
 | `Market file … entry N: unknown item …; skipped` | The item doesn't exist, usually because its mod isn't installed. |
-| `Market file … entry N: Value … outside of range …; skipped` | A field's value is out of range; see [Catalog fields](#catalog-fields). |
+| `Market file … entry N: <field> must be …; skipped` | A field's value is out of range or of the wrong kind; see [Catalog fields](#catalog-fields). |
 | `Market file … changes (or replaces) … listed earlier in … of the same pack` | Two files in one datapack, or in the config folder, list the same item; the later name's fields win. |
-| `Market file … entry N: …; skipped (the entry from … stays)` | A change to an item a lower file lists broke a rule; the lower entry is used unchanged. If the change is fine on its own but clashes with a value it didn't set, such as its `min_buy_markup` above the lower file's `markup`, the message goes on `It conflicts with …` and names that value as `from file <id>`, `from file <id> defaults` or `from the item's class or the default`: set that field in your entry too, or add `"replace": true`. Only one rule spans fields: `min_buy_markup` must be above 0 and no higher than `markup`. |
+| `Market file … entry N: …; skipped (the entry from … stays)` | A change to an item a lower file lists broke a rule; the lower entry is used unchanged. If the change is fine on its own but clashes with a value it didn't set, such as its `min_buy_markup` above the lower file's `markup`, the message goes on `It conflicts with …` and names that value as `from file <id>`, `from file <id> defaults` or `from the item's class or the default`: set that field in your entry too, or add `"replace": true`. The rules that span fields: `min_buy_markup` must be above 0 and no higher than `markup`, and `min_stock`, `target_stock` and `start_stock` no higher than `max_stock`. |
 | `Market file … could not be read` or `Catalog file … could not be read` | The file isn't valid JSON, so the whole file is skipped and lower files' entries stay. The message gives the line and column of the mistake. |
 | `Catalog file … in config/variable_economy/catalog: file names may use only …` | Rename the file in lowercase, without spaces. |
 | `Market admin edit not applied: …` | A saved in-game edit no longer fits, for example because a catalog file changed. Check `/market admin info <item>`. |

@@ -3,6 +3,8 @@ package variableeconomy.market;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.world.entity.player.Player;
+import variableeconomy.market.stock.Overflow;
+import variableeconomy.market.stock.StockPolicy;
 
 import java.util.Objects;
 
@@ -69,6 +71,45 @@ public final class MarketSettings {
          * @return the value
          */
         double ceiling();
+
+        /** @return the default markup (defaults.markup) */
+        double markup();
+
+        /** @return the default sell fee (defaults.sell_fee) */
+        double sellFee();
+
+        /** @return whether players may sell an item unless something says otherwise (defaults.can_sell) */
+        boolean canSell();
+
+        /** @return whether players may buy an item unless something says otherwise (defaults.can_buy) */
+        boolean canBuy();
+
+        /** @return whether supply and demand move prices unless something says otherwise (defaults.dynamic) */
+        boolean dynamic();
+
+        /** @return the class an entry naming none gets, or empty for none (defaults.default_class) */
+        String defaultClass();
+
+        /** @return the default stock policy (stock.policy) */
+        StockPolicy stockPolicy();
+
+        /** @return the default start stock (stock.start_stock) */
+        long startStock();
+
+        /** @return the default minimum stock (stock.min_stock) */
+        long minStock();
+
+        /** @return the default maximum stock, or -1 for none (stock.max_stock) */
+        long maxStock();
+
+        /** @return what a sale above the maximum stock does by default (stock.overflow) */
+        Overflow overflow();
+
+        /** @return whether a purchase above the available stock buys what there is (transactions.partial_purchases) */
+        boolean partialPurchases();
+
+        /** @return whether players may sell many items at once from the screen (transactions.bulk_selling) */
+        boolean bulkSelling();
     }
 
     private static volatile Source source;
@@ -127,6 +168,71 @@ public final class MarketSettings {
     /** The default price ceiling (pricing.ceiling). */
     public static double ceiling() {
         return source().ceiling();
+    }
+
+    /** The default markup (defaults.markup). */
+    public static double markup() {
+        return source().markup();
+    }
+
+    /** The default sell fee (defaults.sell_fee). */
+    public static double sellFee() {
+        return source().sellFee();
+    }
+
+    /** Whether players may sell an item unless something says otherwise (defaults.can_sell). */
+    public static boolean canSell() {
+        return source().canSell();
+    }
+
+    /** Whether players may buy an item unless something says otherwise (defaults.can_buy). */
+    public static boolean canBuy() {
+        return source().canBuy();
+    }
+
+    /** Whether supply and demand move prices unless something says otherwise (defaults.dynamic). */
+    public static boolean dynamic() {
+        return source().dynamic();
+    }
+
+    /** The class an entry naming none gets, or empty for none (defaults.default_class). */
+    public static String defaultClass() {
+        return source().defaultClass();
+    }
+
+    /** The default stock policy (stock.policy). */
+    public static StockPolicy stockPolicy() {
+        return source().stockPolicy();
+    }
+
+    /** The default start stock (stock.start_stock). */
+    public static long startStock() {
+        return source().startStock();
+    }
+
+    /** The default minimum stock (stock.min_stock). */
+    public static long minStock() {
+        return source().minStock();
+    }
+
+    /** The default maximum stock, or -1 for none (stock.max_stock). */
+    public static long maxStock() {
+        return source().maxStock();
+    }
+
+    /** What a sale above the maximum stock does by default (stock.overflow). */
+    public static Overflow overflow() {
+        return source().overflow();
+    }
+
+    /** Whether a purchase above the available stock buys what there is (transactions.partial_purchases). */
+    public static boolean partialPurchases() {
+        return source().partialPurchases();
+    }
+
+    /** Whether players may sell many items at once from the screen (transactions.bulk_selling). */
+    public static boolean bulkSelling() {
+        return source().bulkSelling();
     }
 
     /** Whether {@code source} may use the market's commands: always for operators and the console, otherwise unless block-only. */

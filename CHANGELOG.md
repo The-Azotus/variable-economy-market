@@ -2,6 +2,18 @@
 
 What changed in each release of the market add-on, for players and server admins. Mod and add-on authors: the API's changes are in the [add-on guide's changelog](docs/api.md#changelog). The changes to Variable Economy as a whole, core and the other add-ons, are in [core's changelog](https://github.com/The-Azotus/variable-economy-core/blob/main/CHANGELOG.md).
 
+## Unreleased
+
+**Saved data and the network protocol change:** the server and every client need this version. Worlds and backups from 0.6.x load; nothing is lost.
+
+- **Stock policies.** Each item's `stock_policy` is `finite` (the market holds a stock, as before), `player_supplied` (only what players sell is in stock; it never restocks) or `unlimited` (as `unlimited_stock: true` was). `unlimited_stock` still works and means the same.
+- **Stock limits.** `max_stock` caps what the market holds; a sale above it is refused (`overflow: refuse`, the default) or paid in full with the excess destroyed (`overflow: destroy`). `min_stock` keeps part of a finite stock back from buyers. A finite item with `restock` and `target_stock` refills a little at each recovery step.
+- **Server-wide defaults.** The server config has new `[defaults]`, `[stock]` and `[transactions]` sections: the markup, sell fee, can-sell/can-buy, dynamic pricing, a default class, every stock setting, `partial_purchases` (buy what's in stock instead of being refused) and `bulk_selling` (turns the Selling box off). Every default is what the market did before.
+- **Item classes in game.** `/market admin class create|set|unset|rename|delete|info` make and change classes without files. An edit changes only the fields it sets; a renamed class is still found by its old name; deleting a class in use asks for `confirm`, and its items then have no class. Class edits are in backups.
+- **The screen** greys out Sell when the market's stock is full, caps "All" and the Selling box at what it still takes, and shows `stock / max` for items with a maximum.
+- `/market admin info` names each stock field and where it comes from, and describes the stock; `/market admin diagnose` warns about stock fields an item's policy ignores. The spreadsheet has the new fields as columns (an `unlimited_stock` column still imports).
+- Catalog values that are out of range now say which field and which range, such as `markup must be a number from 0 to 1000, got 2000`.
+
 ## 0.6.2 (2026-11-23)
 
 **Install with core 0.6.3 or a later 0.6.x.** The market's network protocol changed: the server and every client need this version.

@@ -1,6 +1,6 @@
 {
   "description": "Crops and mob drops that automated farms produce endlessly. Always in stock, but selling in bulk pushes the price down fast.",
-  "unlimited_stock": true,
+  "stock_policy": "unlimited",
   "markup": 0.5,
   "sell_impact": 0.001,
   "buy_impact": 0.001,

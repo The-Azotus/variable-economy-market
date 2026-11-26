@@ -6,6 +6,7 @@ import net.minecraft.resources.ResourceLocation;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /** Catalog entries as catalog-file JSON, so edits can be laid over an entry and re-checked with the loader's rules. */
 public final class CatalogJson {
@@ -20,23 +21,42 @@ public final class CatalogJson {
     public static JsonObject toJson(CatalogEntry entry) {
         JsonObject json = new JsonObject();
         json.addProperty("item", entry.itemId().toString());
-        entry.itemClass().ifPresent(c -> json.addProperty("class", c.toString()));
-        json.addProperty("base_price", entry.basePrice());
-        json.addProperty("markup", entry.markup());
-        json.addProperty("start_stock", entry.startStock());
-        json.addProperty("can_sell", entry.canSell());
-        json.addProperty("can_buy", entry.canBuy());
-        json.addProperty("unlimited_stock", entry.unlimitedStock());
-        json.addProperty("sell_fee", entry.sellFee());
-        json.addProperty("dynamic", entry.dynamic());
-        entry.minBuyMarkup().ifPresent(v -> json.addProperty("min_buy_markup", v));
-        CatalogEntry.Overrides o = entry.overrides();
-        o.sellImpact().ifPresent(v -> json.addProperty("sell_impact", v));
-        o.buyImpact().ifPresent(v -> json.addProperty("buy_impact", v));
-        o.recovery().ifPresent(v -> json.addProperty("recovery", v));
-        o.floor().ifPresent(v -> json.addProperty("floor", v));
-        o.ceiling().ifPresent(v -> json.addProperty("ceiling", v));
+        for (Fields.Field field : Fields.ALL) {
+            value(entry, field.name()).ifPresent(value -> json.add(field.name(), value));
+        }
         return json;
+    }
+
+    /**
+     * One field's value in effect, as JSON; empty for an optional field the entry doesn't set (a class, a
+     * supply-and-demand override, {@code min_buy_markup}, {@code target_stock}). {@code max_stock} without a limit is -1.
+     */
+    public static Optional<JsonElement> value(CatalogEntry entry, String field) {
+        CatalogEntry.Overrides o = entry.overrides();
+        Object value = switch (field) {
+            case "class" -> entry.itemClass().map(ResourceLocation::toString).orElse(null);
+            case "base_price" -> entry.basePrice();
+            case "markup" -> entry.markup();
+            case "sell_fee" -> entry.sellFee();
+            case "can_sell" -> entry.canSell();
+            case "can_buy" -> entry.canBuy();
+            case "stock_policy" -> entry.stock().policy().id();
+            case "start_stock" -> entry.stock().startStock();
+            case "min_stock" -> entry.stock().minStock();
+            case "max_stock" -> entry.stock().maxStock().orElse(-1);
+            case "overflow" -> entry.stock().overflow().id();
+            case "target_stock" -> entry.stock().targetStock().isPresent() ? entry.stock().targetStock().getAsLong() : null;
+            case "restock" -> entry.stock().restock();
+            case "dynamic" -> entry.dynamic();
+            case "min_buy_markup" -> entry.minBuyMarkup().orElse(null);
+            case "sell_impact" -> o.sellImpact().orElse(null);
+            case "buy_impact" -> o.buyImpact().orElse(null);
+            case "recovery" -> o.recovery().orElse(null);
+            case "floor" -> o.floor().orElse(null);
+            case "ceiling" -> o.ceiling().orElse(null);
+            default -> throw new IllegalArgumentException("unknown catalog field " + field);
+        };
+        return Optional.ofNullable(value).map(Fields::json);
     }
 
     /** Only the fields some catalog layer set, each with its newest value: the entry as the layers wrote it. */

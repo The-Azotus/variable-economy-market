@@ -90,13 +90,15 @@ public final class CatalogOverlay {
                 if (base == null && !rule.patch().has("base_price")) {
                     continue; // The rule doesn't price items, so it can't list one that isn't listed.
                 }
-                json = CatalogJson.merge(base == null ? named(id) : base, rule.patch());
-                chain = extend(removed ? fileChain : chain, rule.patch(), "tag rule #" + rule.tag());
+                JsonObject patch = Fields.normalise(rule.patch().deepCopy(), warning -> { });
+                json = CatalogJson.merge(base == null ? named(id) : base, patch);
+                chain = extend(removed ? fileChain : chain, patch, "tag rule #" + rule.tag());
                 removed = false;
                 edited = true;
             }
 
-            JsonObject own = overrides.items().get(id);
+            JsonObject own = overrides.items().get(id) == null ? null
+                    : Fields.normalise(overrides.items().get(id).deepCopy(), warning -> { });
             if (own != null) {
                 if (own.has(MarketOverrides.REMOVED)) {
                     removed = true;

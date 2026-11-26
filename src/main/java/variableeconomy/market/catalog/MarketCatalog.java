@@ -6,7 +6,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.DataResult;
-import com.mojang.serialization.JsonOps;
 import variableeconomy.market.data.MarketOverrides;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.FileToIdConverter;
@@ -88,6 +87,11 @@ public final class MarketCatalog extends SimplePreparableReloadListener<MarketCa
     private volatile Map<Item, Map<String, List<FieldSource>>> sources = Map.of();
     private volatile MarketOverrides.Snapshot overrides = MarketOverrides.Snapshot.EMPTY;
     private volatile Map<ResourceLocation, String> problems = Map.of();
+    /** The files as last read, kept so a class edit or a config change can decode them again. */
+    private volatile Prepared prepared = new Prepared(List.of(), Map.of(), List.of());
+    private volatile ItemClasses.Loaded fileClasses = ItemClasses.Loaded.EMPTY;
+    /** Whether problems found while decoding are logged; off while rebuilding for an admin edit, which repeats them. */
+    private static volatile boolean logging = true;
 
     private MarketCatalog() {
     }
@@ -135,6 +139,25 @@ public final class MarketCatalog extends SimplePreparableReloadListener<MarketCa
     }
 
     private Map<ResourceLocation, String> rebuild(boolean report) {
+        // Classes, their in-game edits and the server config's defaults all go into every entry: decode them again.
+        boolean wasLogging = logging;
+        logging = false;
+        Loaded loaded;
+        List<Problem> classProblems;
+        try {
+            classProblems = ItemClasses.use(fileClasses, overrides.classes(), overrides.aliases());
+            loaded = load(prepared.files());
+        } finally {
+            logging = wasLogging;
+        }
+        if (report) {
+            classProblems.forEach(problem -> MarketModule.LOGGER.warn(problem.message()));
+        }
+        List<Problem> allProblems = new ArrayList<>(prepared.unreadable());
+        allProblems.addAll(fileClasses.problems());
+        allProblems.addAll(classProblems);
+        allProblems.addAll(loaded.problems());
+        files = new Loaded(loaded.entries(), loaded.sources(), List.copyOf(allProblems), loaded.unpriced());
         CatalogOverlay.Result result = CatalogOverlay.apply(files.entries(), files.sources(), overrides, CatalogOverlay::registryTag);
         entries = result.entries();
         sources = result.sources();
@@ -311,11 +334,10 @@ public final class MarketCatalog extends SimplePreparableReloadListener<MarketCa
     protected void apply(Prepared prepared, ResourceManager resourceManager, ProfilerFiller profiler) {
         ItemClasses.Loaded classes = ItemClasses.parse(prepared.classFiles());
         ItemClasses.use(classes);
-        Loaded loaded = load(prepared.files());
-        List<Problem> allProblems = new ArrayList<>(prepared.unreadable());
-        allProblems.addAll(classes.problems());
-        allProblems.addAll(loaded.problems());
-        files = new Loaded(loaded.entries(), loaded.sources(), List.copyOf(allProblems), loaded.unpriced());
+        // Decoded once with logging, so each file problem is logged once per reload.
+        load(prepared.files());
+        this.prepared = prepared;
+        fileClasses = classes;
         // Tags are bound only after every reload listener has run, so tag rules here may still see the old tags.
         // Build quietly; MarketModule.catalogReloaded rebuilds and reports once tags are current.
         rebuild(false);
@@ -347,7 +369,7 @@ public final class MarketCatalog extends SimplePreparableReloadListener<MarketCa
         for (SourceFile file : ordered) {
             unpriced += loadFile(file, loaded, sources, origin, problems);
         }
-        if (unpriced > 0) {
+        if (unpriced > 0 && logging) {
             MarketModule.LOGGER.warn("{} unpriced market entries (base_price 0 or below) skipped", unpriced);
         }
         return new Loaded(Collections.unmodifiableMap(loaded), Collections.unmodifiableMap(sources), List.copyOf(problems), unpriced);
@@ -359,34 +381,42 @@ public final class MarketCatalog extends SimplePreparableReloadListener<MarketCa
      * class, the class fills every field the entry doesn't set.
      */
     public static DataResult<CatalogEntry> decode(JsonObject entry) {
-        if (!entry.has("class")) {
-            return decodeWithoutClass(entry, Optional.empty());
+        JsonObject own = Fields.normalise(entry.deepCopy(), warning -> { });
+        Optional<ItemClasses.ItemClass> itemClass;
+        if (own.has("class")) {
+            DataResult<Optional<ItemClasses.ItemClass>> named = ItemClasses.lookup(own.get("class"));
+            if (named.error().isPresent()) {
+                return DataResult.error(named.error().get().messageSupplier());
+            }
+            // A class deleted in game: as if the entry named none.
+            itemClass = named.result().orElseThrow().or(ItemClasses::defaultClass);
+        } else {
+            itemClass = ItemClasses.defaultClass();
         }
-        DataResult<ItemClasses.ItemClass> itemClass = ItemClasses.lookup(entry.get("class"));
-        if (itemClass.error().isPresent()) {
-            return DataResult.error(itemClass.error().get().messageSupplier());
+        if (itemClass.isEmpty()) {
+            return decodeWithoutClass(own, Optional.empty());
         }
-        ItemClasses.ItemClass found = itemClass.result().orElseThrow();
-        return decodeWithoutClass(CatalogJson.merge(found.values(), entry), Optional.of(found.id()));
+        return decodeWithoutClass(CatalogJson.merge(itemClass.get().values(), own), Optional.of(itemClass.get().id()));
     }
 
     /** Decodes an entry whose class values, if any, are already merged in. */
     static DataResult<CatalogEntry> decodeWithoutClass(JsonObject entry, Optional<ResourceLocation> itemClass) {
-        DataResult<CatalogEntry.Raw> raw = CatalogEntry.Raw.CODEC.parse(JsonOps.INSTANCE, entry);
-        if (raw.error().isPresent()) {
-            return DataResult.error(raw.error().get().messageSupplier());
+        if (!(entry.get("item") instanceof JsonElement itemField) || !itemField.isJsonPrimitive()
+                || !itemField.getAsJsonPrimitive().isString()) {
+            return DataResult.error(() -> "item is missing");
         }
-        CatalogEntry.Raw value = raw.result().orElseThrow();
-        Optional<Item> item = BuiltInRegistries.ITEM.getOptional(value.item());
+        ResourceLocation itemId = ResourceLocation.tryParse(itemField.getAsString());
+        if (itemId == null) {
+            return DataResult.error(() -> "\"" + itemField.getAsString() + "\" is not a valid item ID");
+        }
+        Optional<Item> item = BuiltInRegistries.ITEM.getOptional(itemId);
         if (item.isEmpty() || item.get() == Items.AIR) {
-            return DataResult.error(() -> "unknown item " + value.item());
+            return DataResult.error(() -> "unknown item " + itemId);
         }
         if (CoreApi.isCoin(item.get())) {
-            return DataResult.error(() -> value.item() + " is a coin, and coins can never be listed: selling one would create money");
+            return DataResult.error(() -> itemId + " is a coin, and coins can never be listed: selling one would create money");
         }
-        DataResult<CatalogEntry> resolved = value.resolve(item.get(), itemClass);
-        // Strict: never accept a partial result, e.g. an out-of-range optional field replaced by its default.
-        return resolved.error().isPresent() ? DataResult.error(resolved.error().get().messageSupplier()) : resolved;
+        return CatalogEntry.fromJson(entry, item.get(), itemId, itemClass);
     }
 
     /** Whether an entry's base_price is present but not positive: an unfilled template entry. */
@@ -432,6 +462,7 @@ public final class MarketCatalog extends SimplePreparableReloadListener<MarketCa
                 return 0;
             }
             defaults = obj.getAsJsonObject("defaults").deepCopy();
+            Fields.normalise(defaults, warning -> warning(problems, "Market file %s defaults: %s".formatted(fileId, warning)));
             if (defaults.remove("item") != null) {
                 warning(problems, "Market file %s: \"item\" is not allowed in defaults; ignored".formatted(fileId));
             }
@@ -445,7 +476,8 @@ public final class MarketCatalog extends SimplePreparableReloadListener<MarketCa
                 skipped(problems, "Market file %s entry %d: must be an object; skipped".formatted(fileId, i));
                 continue;
             }
-            JsonObject own = element.getAsJsonObject();
+            JsonObject own = Fields.normalise(element.getAsJsonObject().deepCopy(),
+                    warning -> warning(problems, "Market file %s entry %d: %s".formatted(fileId, i, warning)));
             JsonObject merged = defaults.deepCopy();
             own.entrySet().forEach(field -> merged.add(field.getKey(), field.getValue()));
             String where = merged.has("item") ? " (" + merged.get("item") + ")" : "";
@@ -509,7 +541,8 @@ public final class MarketCatalog extends SimplePreparableReloadListener<MarketCa
     public static final String REPLACE = "replace";
 
     /** The rules that span two fields, as (field named in the error, the field it's checked against). */
-    private static final List<List<String>> PAIRED_FIELDS = List.of(List.of("min_buy_markup", "markup"));
+    private static final List<List<String>> PAIRED_FIELDS = List.of(List.of("min_buy_markup", "markup"),
+            List.of("min_stock", "max_stock"), List.of("target_stock", "max_stock"), List.of("start_stock", "max_stock"));
 
     /**
      * For a change that failed only because of a value it didn't set: which value that is and how to get past it.
@@ -555,12 +588,16 @@ public final class MarketCatalog extends SimplePreparableReloadListener<MarketCa
     }
 
     private static void skipped(List<Problem> problems, String message) {
-        MarketModule.LOGGER.warn(message);
+        if (logging) {
+            MarketModule.LOGGER.warn(message);
+        }
         problems.add(new Problem(true, message));
     }
 
     private static void warning(List<Problem> problems, String message) {
-        MarketModule.LOGGER.warn(message);
+        if (logging) {
+            MarketModule.LOGGER.warn(message);
+        }
         problems.add(new Problem(false, message));
     }
 }

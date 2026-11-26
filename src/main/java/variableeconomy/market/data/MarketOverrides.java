@@ -21,12 +21,14 @@ import java.util.Map;
  * Catalog edits made in game with admin commands, saved with the world. They sit on top of the catalog files:
  * files, then tag rules (in the order they were first created), then per-item edits, so pricing one item by hand
  * always beats a tag rule. Each edit is a partial catalog entry in JSON, plus {@code "removed": true} to take items
- * off the market. Editing never touches stock or price factors.
+ * off the market. Item classes changed in game are kept here too ({@link ClassEdit}), with renamed classes as aliases.
+ * Editing never touches stock or price factors.
  */
 public final class MarketOverrides extends SavedData {
     public static final String ID = "variable_economy_overrides";
     public static final String REMOVED = "removed";
-    private static final int FORMAT_VERSION = 1;
+    /** 2 added item class edits and aliases. */
+    private static final int FORMAT_VERSION = 2;
     private static final SavedData.Factory<MarketOverrides> FACTORY =
             new SavedData.Factory<>(MarketOverrides::new, MarketOverrides::fromTag, null);
 
@@ -34,13 +36,61 @@ public final class MarketOverrides extends SavedData {
     public record TagRule(ResourceLocation tag, JsonObject patch) {
     }
 
-    /** An immutable copy of every edit, for building the catalog and for undoing a rejected command. */
-    public record Snapshot(Map<ResourceLocation, JsonObject> items, List<TagRule> tags) {
+    /**
+     * An item class changed in game, laid field by field over the class file of the same ID (if there is one).
+     *
+     * @param values      the fields set in game
+     * @param description set in game, or null to keep the file's
+     * @param created     made in game: it needs no class file
+     * @param deleted     the class is gone: items naming it load as if they named none
+     */
+    public record ClassEdit(JsonObject values, String description, boolean created, boolean deleted) {
+        public ClassEdit copy() {
+            return new ClassEdit(values.deepCopy(), description, created, deleted);
+        }
+
+        public JsonObject toJson() {
+            JsonObject json = new JsonObject();
+            json.add("values", values.deepCopy());
+            if (description != null) {
+                json.addProperty("description", description);
+            }
+            json.addProperty("created", created);
+            json.addProperty("deleted", deleted);
+            return json;
+        }
+
+        public static ClassEdit fromJson(JsonObject json) {
+            JsonObject values = json.get("values") instanceof JsonObject obj ? obj.deepCopy() : new JsonObject();
+            String description = json.get("description") instanceof JsonElement d && d.isJsonPrimitive() ? d.getAsString() : null;
+            return new ClassEdit(values, description, bool(json, "created"), bool(json, "deleted"));
+        }
+
+        private static boolean bool(JsonObject json, String key) {
+            return json.get(key) instanceof JsonElement e && e.isJsonPrimitive() && e.getAsJsonPrimitive().isBoolean() && e.getAsBoolean();
+        }
+    }
+
+    /**
+     * An immutable copy of every edit, for building the catalog and for undoing a rejected command.
+     *
+     * @param classes class edits by class ID
+     * @param aliases renamed classes: old ID to new ID
+     */
+    public record Snapshot(Map<ResourceLocation, JsonObject> items, List<TagRule> tags, Map<ResourceLocation, ClassEdit> classes,
+                           Map<ResourceLocation, ResourceLocation> aliases) {
         public static final Snapshot EMPTY = new Snapshot(Map.of(), List.of());
+
+        /** Item edits and tag rules, without class edits. */
+        public Snapshot(Map<ResourceLocation, JsonObject> items, List<TagRule> tags) {
+            this(items, tags, Map.of(), Map.of());
+        }
     }
 
     private final Map<ResourceLocation, JsonObject> items = new LinkedHashMap<>();
     private final List<TagRule> tags = new ArrayList<>();
+    private final Map<ResourceLocation, ClassEdit> classes = new LinkedHashMap<>();
+    private final Map<ResourceLocation, ResourceLocation> aliases = new LinkedHashMap<>();
 
     public static MarketOverrides get(MinecraftServer server) {
         return server.overworld().getDataStorage().computeIfAbsent(FACTORY, ID);
@@ -51,7 +101,10 @@ public final class MarketOverrides extends SavedData {
         items.forEach((id, patch) -> itemCopy.put(id, patch.deepCopy()));
         List<TagRule> tagCopy = new ArrayList<>();
         tags.forEach(rule -> tagCopy.add(new TagRule(rule.tag(), rule.patch().deepCopy())));
-        return new Snapshot(Collections.unmodifiableMap(itemCopy), Collections.unmodifiableList(tagCopy));
+        Map<ResourceLocation, ClassEdit> classCopy = new LinkedHashMap<>();
+        classes.forEach((id, edit) -> classCopy.put(id, edit.copy()));
+        return new Snapshot(Collections.unmodifiableMap(itemCopy), Collections.unmodifiableList(tagCopy),
+                Collections.unmodifiableMap(classCopy), Collections.unmodifiableMap(new LinkedHashMap<>(aliases)));
     }
 
     /** Puts every edit back as it was in {@code snapshot}, e.g. after a command turned out to be invalid. */
@@ -60,7 +113,60 @@ public final class MarketOverrides extends SavedData {
         snapshot.items().forEach((id, patch) -> items.put(id, patch.deepCopy()));
         tags.clear();
         snapshot.tags().forEach(rule -> tags.add(new TagRule(rule.tag(), rule.patch().deepCopy())));
+        classes.clear();
+        snapshot.classes().forEach((id, edit) -> classes.put(id, edit.copy()));
+        aliases.clear();
+        aliases.putAll(snapshot.aliases());
         setDirty();
+    }
+
+    // ---- Item classes -----------------------------------------------------------------------------------------
+
+    /** The class's in-game edit, if any. */
+    public java.util.Optional<ClassEdit> classEdit(ResourceLocation id) {
+        return java.util.Optional.ofNullable(classes.get(id)).map(ClassEdit::copy);
+    }
+
+    /** Replaces a class's in-game edit; null drops it. */
+    public void putClassEdit(ResourceLocation id, ClassEdit edit) {
+        if (edit == null) {
+            classes.remove(id);
+        } else {
+            classes.put(id, edit.copy());
+        }
+        setDirty();
+    }
+
+    /** Makes {@code from} an alias of {@code to}; null {@code to} drops the alias. Aliases to {@code from} follow it. */
+    public void putAlias(ResourceLocation from, ResourceLocation to) {
+        if (to == null) {
+            aliases.remove(from);
+        } else {
+            aliases.replaceAll((old, target) -> target.equals(from) ? to : target);
+            aliases.put(from, to);
+        }
+        setDirty();
+    }
+
+    /**
+     * Rewrites every {@code class} field in item edits and tag rules that names {@code from} (by full ID or short name)
+     * to {@code to}. Returns how many were rewritten.
+     */
+    public int renameClassReferences(ResourceLocation from, String fromShort, String to) {
+        int count = 0;
+        List<JsonObject> patches = new ArrayList<>(items.values());
+        tags.forEach(rule -> patches.add(rule.patch()));
+        for (JsonObject patch : patches) {
+            if (patch.get("class") instanceof JsonElement value && value.isJsonPrimitive()
+                    && (value.getAsString().equals(from.toString()) || value.getAsString().equals(fromShort))) {
+                patch.addProperty("class", to);
+                count++;
+            }
+        }
+        if (count > 0) {
+            setDirty();
+        }
+        return count;
     }
 
     // ---- Per-item edits ---------------------------------------------------------------------------------------
@@ -183,6 +289,23 @@ public final class MarketOverrides extends SavedData {
                 data.tags.add(new TagRule(id, patch));
             }
         }
+        // Absent before format 2.
+        CompoundTag classTag = tag.getCompound("classes");
+        for (String key : classTag.getAllKeys()) {
+            ResourceLocation id = ResourceLocation.tryParse(key);
+            JsonObject edit = parse(classTag.getString(key));
+            if (id != null && edit != null) {
+                data.classes.put(id, ClassEdit.fromJson(edit));
+            }
+        }
+        CompoundTag aliasTag = tag.getCompound("aliases");
+        for (String key : aliasTag.getAllKeys()) {
+            ResourceLocation from = ResourceLocation.tryParse(key);
+            ResourceLocation to = ResourceLocation.tryParse(aliasTag.getString(key));
+            if (from != null && to != null) {
+                data.aliases.put(from, to);
+            }
+        }
         return data;
     }
 
@@ -209,6 +332,12 @@ public final class MarketOverrides extends SavedData {
         tag.putInt("version", FORMAT_VERSION);
         tag.put("items", itemTag);
         tag.put("tags", tagList);
+        CompoundTag classTag = new CompoundTag();
+        classes.forEach((id, edit) -> classTag.putString(id.toString(), edit.toJson().toString()));
+        tag.put("classes", classTag);
+        CompoundTag aliasTag = new CompoundTag();
+        aliases.forEach((from, to) -> aliasTag.putString(from.toString(), to.toString()));
+        tag.put("aliases", aliasTag);
         return tag;
     }
 }

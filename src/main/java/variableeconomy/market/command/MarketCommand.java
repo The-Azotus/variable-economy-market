@@ -1,5 +1,6 @@
 package variableeconomy.market.command;
 
+import variableeconomy.market.pricing.PricingEngine;
 import variableeconomy.market.MarketSettings;
 import variableeconomy.market.MarketModule;
 import variableeconomy.core.api.AccountId;
@@ -281,14 +282,17 @@ public final class MarketCommand {
         long qty = LongArgumentType.getLong(ctx, "qty");
         if (MarketCatalog.INSTANCE.get(item).map(CatalogEntry::unlimitedStock).orElse(false)) {
             ctx.getSource().sendFailure(Component.literal(("%s has unlimited stock in the market catalog, so its stock can't be set. "
-                    + "Set \"unlimited_stock\": false in the catalog and reload first.").formatted(id(item))));
+                    + "Give it another stock_policy first, such as /market admin set %s stock_policy finite.").formatted(id(item), id(item))));
             return 0;
         }
         long before = MarketStockData.get(ctx.getSource().getServer()).getStock(id(item));
         MarketStockData.get(ctx.getSource().getServer()).setStock(id(item), qty);
         MarketSync.broadcastRow(ctx.getSource().getServer(), item);
         CoreApi.audit().record(ctx.getSource(), "setstock", id(item).toString(), "ok", new JsonPrimitive(before), new JsonPrimitive(qty));
-        String listed = MarketCatalog.INSTANCE.get(item).isPresent() ? "" : " (warning: not listed in the catalog)";
+        java.util.OptionalLong max = MarketCatalog.INSTANCE.get(item).map(entry -> entry.stock().maxStock()).orElse(java.util.OptionalLong.empty());
+        String listed = MarketCatalog.INSTANCE.get(item).isEmpty() ? " (warning: not listed in the catalog)"
+                : max.isPresent() && qty > max.getAsLong()
+                ? " (above its max_stock %d: no sale adds to it until players buy it below that)".formatted(max.getAsLong()) : "";
         ctx.getSource().sendSuccess(() -> Component.literal("Set %s stock to %d%s".formatted(id(item), qty, listed)), true);
         return 1;
     }
@@ -354,7 +358,7 @@ public final class MarketCommand {
         for (ResourceLocation id : market.factorsView().keySet()) {
             if (include.test(id)) {
                 double factor = BuiltInRegistries.ITEM.getOptional(id).flatMap(MarketCatalog.INSTANCE::get)
-                        .map(entry -> MarketService.currentFactor(entry, PriceModel.inputs(entry), market, now))
+                        .map(entry -> MarketService.currentFactor(entry, PricingEngine.inputs(entry), market, now))
                         .orElse(market.factorsView().get(id).value());
                 if (factor != 1.0) {
                     moved.put(id, factor);

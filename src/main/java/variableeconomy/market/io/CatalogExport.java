@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import variableeconomy.market.catalog.CatalogEntry;
+import variableeconomy.market.catalog.CatalogJson;
 import variableeconomy.market.catalog.FieldSource;
 import variableeconomy.market.catalog.ItemClasses;
 import variableeconomy.market.service.PriceSuggestion;
@@ -102,22 +103,13 @@ public final class CatalogExport {
             CatalogColumns.HEADER.subList(row.size(), CatalogColumns.HEADER.size()).forEach(column -> row.add(""));
             return row;
         }
-        CatalogEntry.Overrides o = entry.overrides();
         Map<String, String> values = new HashMap<>();
-        values.put("class", entry.itemClass().map(ItemClasses::shortName).orElse(""));
-        values.put("unlimited_stock", String.valueOf(entry.unlimitedStock()));
-        values.put("markup", CatalogColumns.decimal(entry.markup()));
-        values.put("min_buy_markup", entry.minBuyMarkup().map(CatalogColumns::decimal).orElse(""));
-        values.put("sell_fee", CatalogColumns.decimal(entry.sellFee()));
-        values.put("can_sell", String.valueOf(entry.canSell()));
-        values.put("can_buy", String.valueOf(entry.canBuy()));
-        values.put("start_stock", String.valueOf(entry.startStock()));
-        values.put("dynamic", String.valueOf(entry.dynamic()));
-        values.put("sell_impact", o.sellImpact().map(CatalogColumns::decimal).orElse(""));
-        values.put("buy_impact", o.buyImpact().map(CatalogColumns::decimal).orElse(""));
-        values.put("recovery", o.recovery().map(CatalogColumns::decimal).orElse(""));
-        values.put("floor", o.floor().map(CatalogColumns::decimal).orElse(""));
-        values.put("ceiling", o.ceiling().map(CatalogColumns::decimal).orElse(""));
+        for (String field : CatalogColumns.OPTIONAL_FIELDS.keySet()) {
+            values.put(field, CatalogJson.value(entry, field).map(value -> field.equals("class")
+                    ? ItemClasses.parseId(value.getAsString()).map(ItemClasses::shortName).orElse(value.getAsString())
+                    : value.getAsJsonPrimitive().isNumber() && CatalogColumns.OPTIONAL_FIELDS.get(field) == CatalogColumns.Kind.DECIMAL
+                    ? CatalogColumns.decimal(value.getAsDouble()) : value.getAsString()).orElse(""));
+        }
         row.add(String.valueOf(entry.basePrice()));
         for (String field : CatalogColumns.OPTIONAL_FIELDS.keySet()) {
             row.add(set.isEmpty() || set.containsKey(field) ? values.get(field) : "");

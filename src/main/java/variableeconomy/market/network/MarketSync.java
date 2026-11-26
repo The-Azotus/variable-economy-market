@@ -15,6 +15,7 @@ import variableeconomy.market.catalog.MarketCatalog;
 import variableeconomy.core.api.AccountId;
 import variableeconomy.core.api.CoreApi;
 import variableeconomy.market.data.MarketStockData;
+import variableeconomy.market.stock.StockLedger;
 import variableeconomy.market.data.TradeHistory;
 import variableeconomy.market.menu.MarketMenu;
 import variableeconomy.market.service.MarketService;
@@ -25,6 +26,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 
@@ -250,10 +252,10 @@ public final class MarketSync {
      * Sells the lines of a Selling box request, each as its own sale at the current price, as long as that pays at
      * least what the player was shown. A line that fails (price dropped, items gone) changes nothing, and the others
      * still go ahead. Returns one outcome per line, in order; empty if the request is refused whole: no lines, too
-     * many, or one item twice, none of which the screen sends.
+     * many, one item twice, or the server's {@code bulk_selling} off, none of which the screen sends.
      */
     public static List<MarketPayloads.SellOutcomeLine> sellBox(ServerPlayer player, MarketPayloads.SellBoxRequest request) {
-        if (request.lines().isEmpty() || request.lines().size() > MarketPayloads.MAX_SELL_BOX_LINES) {
+        if (!MarketSettings.bulkSelling() || request.lines().isEmpty() || request.lines().size() > MarketPayloads.MAX_SELL_BOX_LINES) {
             return List.of();
         }
         Set<ResourceLocation> seen = new HashSet<>();
@@ -313,12 +315,15 @@ public final class MarketSync {
                 row(server, entry.item()).ifPresent(rows::add);
             }
         }
-        return new MarketPayloads.Snapshot(rows, MarketSettings.maxQuantityPerRequest());
+        return new MarketPayloads.Snapshot(rows, MarketSettings.maxQuantityPerRequest(), MarketSettings.bulkSelling());
     }
 
     private static Optional<MarketPayloads.Row> row(MinecraftServer server, Item item) {
+        MarketStockData market = MarketStockData.get(server);
         return MarketService.quote(server, item).map(q -> new MarketPayloads.Row(
-                q.entry().itemId(), q.entry().canSell(), q.entry().canBuy(), q.stock(), q.inputs(), q.factor()));
+                q.entry().itemId(), q.entry().canSell(), q.entry().canBuy(), q.stock(), q.inputs(), q.factor(),
+                StockLedger.room(q.entry(), market),
+                q.entry().unlimitedStock() ? OptionalLong.empty() : q.entry().stock().maxStock()));
     }
 
     /**

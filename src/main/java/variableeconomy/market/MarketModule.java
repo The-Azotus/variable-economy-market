@@ -1,5 +1,6 @@
 package variableeconomy.market;
 
+import variableeconomy.market.pricing.PricingEngine;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.fml.common.Mod;
@@ -37,6 +38,7 @@ import variableeconomy.market.network.MarketSync;
 import variableeconomy.market.service.MarketApiService;
 import variableeconomy.market.service.MarketEvents;
 import variableeconomy.market.service.MarketService;
+import variableeconomy.market.stock.StockLedger;
 import variableeconomy.market.service.PriceModel;
 
 import java.util.Map;
@@ -86,6 +88,7 @@ public final class MarketModule {
             boolean recoveryStep = MarketStockData.now(event.getServer()) % MarketSettings.intervalTicks() == 0;
             if (recoveryStep) {
                 MarketService.sampleHistory(event.getServer());
+                StockLedger.restockStep(event.getServer()).forEach(item -> MarketSync.broadcastRow(event.getServer(), item));
             }
             MarketSync.tick(event.getServer());
             if (recoveryStep) {
@@ -143,7 +146,7 @@ public final class MarketModule {
     /** Checked once config and catalog are both loaded, since entries inherit config defaults. */
     private static void warnAboutArbitrage() {
         for (CatalogEntry entry : MarketCatalog.INSTANCE.entries()) {
-            PriceModel.arbitrageRisk(PriceModel.inputs(entry)).ifPresent(reason -> LOGGER.warn(
+            PricingEngine.arbitrageRisk(PricingEngine.inputs(entry)).ifPresent(reason -> LOGGER.warn(
                     "Market item {}: a round trip may make a profit ({})", entry.itemId(), reason));
         }
     }

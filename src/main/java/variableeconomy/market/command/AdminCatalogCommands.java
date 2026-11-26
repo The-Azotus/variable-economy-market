@@ -1,5 +1,6 @@
 package variableeconomy.market.command;
 
+import variableeconomy.market.pricing.PricingEngine;
 import variableeconomy.core.api.CoreApi;
 import variableeconomy.market.MarketSettings;
 import variableeconomy.market.MarketModule;
@@ -13,6 +14,7 @@ import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.LongArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
@@ -21,6 +23,7 @@ import variableeconomy.market.catalog.CatalogEntry;
 import variableeconomy.market.catalog.CatalogJson;
 import variableeconomy.market.catalog.CatalogOverlay;
 import variableeconomy.market.catalog.FieldSource;
+import variableeconomy.market.catalog.Fields;
 import variableeconomy.market.catalog.ItemClasses;
 import variableeconomy.market.catalog.MarketCatalog;
 import variableeconomy.market.data.MarketOverrides;
@@ -30,6 +33,9 @@ import variableeconomy.market.service.MarketDiagnostics;
 import variableeconomy.market.service.MarketService;
 import variableeconomy.market.service.PriceModel;
 import variableeconomy.market.service.PriceSuggestion;
+import variableeconomy.market.stock.StockLedger;
+import variableeconomy.market.stock.StockPolicy;
+import variableeconomy.market.stock.StockRules;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSourceStack;
@@ -66,32 +72,46 @@ import java.util.stream.Collectors;
 final class AdminCatalogCommands {
     /**
      * A catalog field that can be set by command, with its argument type, how to read it as JSON and, optionally,
-     * what to suggest.
+     * what to suggest. {@code storedAs} is the field the value is saved under: {@code unlimited_stock} is saved as
+     * {@code stock_policy}.
      */
-    private record Field(String name, ArgumentType<?> type, BiFunction<CommandContext<CommandSourceStack>, String, JsonElement> read,
-                         SuggestionProvider<CommandSourceStack> suggestions) {
-        Field(String name, ArgumentType<?> type, BiFunction<CommandContext<CommandSourceStack>, String, JsonElement> read) {
-            this(name, type, read, null);
-        }
+    record Field(String name, ArgumentType<?> type, BiFunction<CommandContext<CommandSourceStack>, String, JsonElement> read,
+                         SuggestionProvider<CommandSourceStack> suggestions, String storedAs) {
     }
 
-    private static final List<Field> FIELDS = List.of(
-            new Field("class", ResourceLocationArgument.id(), (c, a) -> new JsonPrimitive(typed(c, a)),
-                    (c, builder) -> SharedSuggestionProvider.suggest(ItemClasses.all().keySet().stream().map(ItemClasses::shortName), builder)),
-            new Field("base_price", IntegerArgumentType.integer(1), (c, a) -> new JsonPrimitive(IntegerArgumentType.getInteger(c, a))),
-            decimal("markup", 0, 1000),
-            decimal("sell_fee", 0, 0.99),
-            decimal("min_buy_markup", 0, 1000),
-            new Field("start_stock", LongArgumentType.longArg(0), (c, a) -> new JsonPrimitive(LongArgumentType.getLong(c, a))),
-            bool("can_sell"),
-            bool("can_buy"),
-            bool("unlimited_stock"),
-            bool("dynamic"),
-            decimal("sell_impact", 0, 0.5),
-            decimal("buy_impact", 0, 0.5),
-            decimal("recovery", 0, 1),
-            decimal("floor", 0.001, 1),
-            decimal("ceiling", 1, 1000));
+    /** Every catalog field from {@link Fields}. {@code set} also takes {@link #UNLIMITED_STOCK}. */
+    static final List<Field> FIELDS = commandFields();
+
+    private static List<Field> commandFields() {
+        List<Field> fields = new ArrayList<>();
+        for (Fields.Field field : Fields.ALL) {
+            fields.add(commandField(field));
+        }
+        return List.copyOf(fields);
+    }
+
+    private static Field commandField(Fields.Field field) {
+        String name = field.name();
+        return switch (field.kind()) {
+            case CLASS -> new Field(name, ResourceLocationArgument.id(), (c, a) -> new JsonPrimitive(typed(c, a)),
+                    (c, builder) -> SharedSuggestionProvider.suggest(ItemClasses.all().keySet().stream().map(ItemClasses::shortName), builder),
+                    name);
+            case WHOLE -> new Field(name, IntegerArgumentType.integer((int) field.min()),
+                    (c, a) -> new JsonPrimitive(IntegerArgumentType.getInteger(c, a)), null, name);
+            case LONG -> new Field(name, LongArgumentType.longArg((long) field.min()),
+                    (c, a) -> new JsonPrimitive(LongArgumentType.getLong(c, a)), null, name);
+            case DECIMAL -> new Field(name, DoubleArgumentType.doubleArg(field.min(), field.max()),
+                    (c, a) -> new JsonPrimitive(DoubleArgumentType.getDouble(c, a)), null, name);
+            case BOOLEAN -> new Field(name, BoolArgumentType.bool(), (c, a) -> new JsonPrimitive(BoolArgumentType.getBool(c, a)), null, name);
+            case CHOICE -> new Field(name, StringArgumentType.word(), (c, a) -> new JsonPrimitive(StringArgumentType.getString(c, a)),
+                    (c, builder) -> SharedSuggestionProvider.suggest(field.choices(), builder), name);
+        };
+    }
+
+    /** {@code set ... unlimited_stock true|false}: the older name, saved as {@code stock_policy}. */
+    static final Field UNLIMITED_STOCK = new Field(Fields.UNLIMITED_STOCK, BoolArgumentType.bool(),
+            (c, a) -> new JsonPrimitive((BoolArgumentType.getBool(c, a) ? StockPolicy.UNLIMITED : StockPolicy.FINITE).id()), null,
+            "stock_policy");
 
     private static final int PROBLEMS_SHOWN = 5;
 
@@ -102,21 +122,9 @@ final class AdminCatalogCommands {
      * An argument exactly as typed. A class name without a namespace means this mod's class, but the ID argument would
      * read {@code rare_resource} as {@code minecraft:rare_resource}.
      */
-    private static String typed(CommandContext<CommandSourceStack> ctx, String argument) {
+    static String typed(CommandContext<CommandSourceStack> ctx, String argument) {
         return ctx.getNodes().stream().filter(node -> node.getNode().getName().equals(argument)).findFirst()
                 .map(node -> node.getRange().get(ctx.getInput())).orElseThrow();
-    }
-
-    private static Field decimal(String name, double min, double max) {
-        return new Field(name, DoubleArgumentType.doubleArg(min, max), (c, a) -> new JsonPrimitive(DoubleArgumentType.getDouble(c, a)));
-    }
-
-    private static Field whole(String name, int min, int max) {
-        return new Field(name, IntegerArgumentType.integer(min, max), (c, a) -> new JsonPrimitive(IntegerArgumentType.getInteger(c, a)));
-    }
-
-    private static Field bool(String name) {
-        return new Field(name, BoolArgumentType.bool(), (c, a) -> new JsonPrimitive(BoolArgumentType.getBool(c, a)));
     }
 
     /** Adds the editing commands to the {@code /market admin} node. */
@@ -157,6 +165,7 @@ final class AdminCatalogCommands {
         admin.then(Commands.literal("tag").then(tag));
         admin.then(Commands.literal("tags").executes(AdminCatalogCommands::listTags));
         admin.then(Commands.literal("classes").executes(AdminCatalogCommands::listClasses));
+        AdminClassCommands.addTo(admin);
         admin.then(Commands.literal("diagnose").executes(ctx -> diagnose(ctx, 1))
                 .then(Commands.argument("page", IntegerArgumentType.integer(1))
                         .executes(ctx -> diagnose(ctx, IntegerArgumentType.getInteger(ctx, "page")))));
@@ -178,15 +187,17 @@ final class AdminCatalogCommands {
             LiteralArgumentBuilder<CommandSourceStack> literal, ArgumentBuilder<CommandSourceStack, ?> target, FieldEdit edit,
             boolean withPreview) {
         ArgumentBuilder<CommandSourceStack, ?> parent = target == null ? literal : target;
-        for (Field field : FIELDS) {
+        List<Field> settable = new ArrayList<>(FIELDS);
+        settable.add(UNLIMITED_STOCK);
+        for (Field field : settable) {
             var value = Commands.argument("value", field.type())
-                    .executes(ctx -> edit.run(ctx, field.name(), field.read().apply(ctx, "value"), false));
+                    .executes(ctx -> edit.run(ctx, field.storedAs(), field.read().apply(ctx, "value"), false));
             if (field.suggestions() != null) {
                 value.suggests(field.suggestions());
             }
             if (withPreview) {
                 value.then(Commands.literal("preview")
-                        .executes(ctx -> edit.run(ctx, field.name(), field.read().apply(ctx, "value"), true)));
+                        .executes(ctx -> edit.run(ctx, field.storedAs(), field.read().apply(ctx, "value"), true)));
             }
             parent.then(Commands.literal(field.name()).then(value));
         }
@@ -265,8 +276,7 @@ final class AdminCatalogCommands {
     }
 
     /** Catalog fields in the order {@code info} lists them. */
-    private static final List<String> INFO_FIELDS = List.of("class", "base_price", "markup", "sell_fee", "can_sell", "can_buy",
-            "unlimited_stock", "start_stock", "dynamic", "min_buy_markup", "sell_impact", "buy_impact", "recovery", "floor", "ceiling");
+    private static final List<String> INFO_FIELDS = Fields.ALL.stream().map(Fields.Field::name).toList();
 
     /**
      * For a listed item, every field's value and the layer it comes from, with the lower layers it overrides. For an
@@ -282,14 +292,11 @@ final class AdminCatalogCommands {
         if (listed.isPresent()) {
             lines.add(id + " is listed. Each field: value [where it comes from]");
             JsonObject values = CatalogJson.toJson(listed.get());
-            PriceModel.Inputs inputs = PriceModel.inputs(listed.get());
+            PriceModel.Inputs inputs = PricingEngine.inputs(listed.get());
             Map<String, List<FieldSource>> sources = MarketCatalog.INSTANCE.sources(item);
             Optional<ItemClasses.ItemClass> itemClass = listed.get().itemClass().flatMap(ItemClasses::get);
             INFO_FIELDS.forEach(field -> lines.add("  " + describeField(field, values, inputs, sources.get(field), itemClass)));
-            long stored = MarketStockData.get(server).getStock(id);
-            lines.add(listed.get().unlimitedStock()
-                    ? "  Stock: unlimited (stored %d, used if it becomes finite)".formatted(stored)
-                    : "  Stock: " + stored);
+            lines.add("  " + describeStock(listed.get(), MarketStockData.get(server).getStock(id)));
         } else {
             lines.add(id + " is not listed");
             lines.add("  Catalog files: " + MarketCatalog.INSTANCE.fileEntry(item).map(AdminCatalogCommands::describe).orElse("not listed"));
@@ -319,24 +326,21 @@ final class AdminCatalogCommands {
         String value = field.equals("class") && values.has(field)
                 ? ItemClasses.parseId(values.get(field).getAsString()).map(ItemClasses::shortName).orElse("?")
                 : values.has(field) ? show(values.get(field)) : switch (field) {
-            case "class" -> "none";
             case "sell_impact" -> plain(inputs.sellImpact());
             case "buy_impact" -> plain(inputs.buyImpact());
             case "recovery" -> plain(inputs.recovery());
             case "floor" -> plain(inputs.floor());
             case "ceiling" -> plain(inputs.ceiling());
             case "min_buy_markup" -> plain(inputs.minBuyMarkup());
-            default -> "?";
+            default -> "none";
         };
         if (layers == null || layers.isEmpty()) {
             if (itemClass.isPresent() && itemClass.get().sets(field)) {
                 return "%s = %s [class %s]".formatted(field, value, ItemClasses.shortName(itemClass.get().id()));
             }
-            String from = switch (field) {
-                case "sell_impact", "buy_impact", "recovery", "floor", "ceiling" -> "server config";
-                case "min_buy_markup" -> "same as markup";
-                default -> "default";
-            };
+            String from = field.equals("class")
+                    ? values.has("class") ? "server config default_class" : "default"
+                    : Fields.get(field).map(Fields.Field::defaultLabel).orElse("default");
             return "%s = %s [%s]".formatted(field, value, from);
         }
         StringBuilder line = new StringBuilder("%s = %s [%s".formatted(field, value, layers.get(layers.size() - 1).layer()));
@@ -347,10 +351,33 @@ final class AdminCatalogCommands {
         return line.append(']').toString();
     }
 
+    /** {@code Stock: 12 (finite; 10 for sale above min_stock 2; room for 52 more under max_stock 64)}. */
+    static String describeStock(CatalogEntry entry, long stored) {
+        StockRules rules = entry.stock();
+        if (rules.unlimited()) {
+            return "Stock: unlimited (stored %d, used if it stops being unlimited)".formatted(stored);
+        }
+        List<String> notes = new ArrayList<>();
+        notes.add(rules.policy().id());
+        if (rules.minStockInEffect() > 0) {
+            notes.add("%d for sale above min_stock %d".formatted(StockLedger.available(entry, stored).getAsLong(), rules.minStockInEffect()));
+        }
+        rules.maxStock().ifPresent(max -> notes.add(stored > max
+                ? "above max_stock %d".formatted(max)
+                : "max_stock %d, overflow %s".formatted(max, rules.overflow().id())));
+        if (rules.restocks()) {
+            notes.add("restocks %d per step up to %d".formatted(rules.restock(), rules.targetStock().getAsLong()));
+        }
+        return "Stock: %d (%s)".formatted(stored, String.join("; ", notes));
+    }
+
     /** Numbers in plain form (0.0005, not 5.0E-4; 16, not 16.0); anything else as JSON. */
-    private static String show(JsonElement value) {
+    static String show(JsonElement value) {
         if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()) {
             return new java.math.BigDecimal(value.getAsString()).stripTrailingZeros().toPlainString();
+        }
+        if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+            return value.getAsString();
         }
         return value.toString();
     }
@@ -589,7 +616,9 @@ final class AdminCatalogCommands {
                 "Item classes. Each fills the fields an item's catalog entry, tag rules and edits leave unset:"), false);
         for (ItemClasses.ItemClass itemClass : classes.values()) {
             long count = members.getOrDefault(itemClass.id(), 0L);
-            String about = itemClass.description().isEmpty() ? "" : " - " + itemClass.description();
+            String about = (itemClass.origin() == ItemClasses.Origin.FILE ? ""
+                    : itemClass.origin() == ItemClasses.Origin.CREATED_IN_GAME ? " [made in game]" : " [edited in game]")
+                    + (itemClass.description().isEmpty() ? "" : " - " + itemClass.description());
             ctx.getSource().sendSuccess(() -> Component.literal("  %s (%d listed)%s".formatted(ItemClasses.shortName(itemClass.id()),
                     count, about)), false);
             String file = classFile(itemClass);
@@ -603,6 +632,10 @@ final class AdminCatalogCommands {
                     .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal(
                             "Click to copy as a class file. Saved as " + saveAs + ", it replaces this class")))), false);
         }
+        ItemClasses.aliases().forEach((from, to) -> ctx.getSource().sendSuccess(() -> Component.literal(
+                "  %s: renamed to %s".formatted(ItemClasses.shortName(from), ItemClasses.shortName(ItemClasses.resolve(to)))), false));
+        ItemClasses.deleted().stream().filter(id -> !ItemClasses.aliases().containsKey(id)).forEach(id -> ctx.getSource().sendSuccess(
+                () -> Component.literal("  %s: deleted in game; items naming it have no class".formatted(ItemClasses.shortName(id))), false));
         return classes.size();
     }
 

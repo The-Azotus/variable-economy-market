@@ -15,8 +15,10 @@ public enum MarketResult {
     BUY_DISABLED,
     /** The player's main inventory holds fewer plain copies of the item than asked to sell. */
     NOT_ENOUGH_ITEMS,
-    /** The market holds fewer of the item than asked to buy. */
+    /** The market holds fewer of the item than asked to buy (above its minimum stock, if it keeps one). */
     NO_STOCK,
+    /** The market's stock of the item is at its maximum and the item refuses more: the sale didn't happen. */
+    STOCK_FULL,
     /** The items bought wouldn't fit in the player's main inventory. */
     NO_SPACE,
     /** The account can't cover the total. */

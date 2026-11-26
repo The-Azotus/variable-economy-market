@@ -1,5 +1,6 @@
 package variableeconomy.market.service;
 
+import variableeconomy.market.pricing.PricingEngine;
 import variableeconomy.market.MarketSettings;
 import variableeconomy.market.MarketModule;
 import variableeconomy.market.catalog.CatalogEntry;
@@ -14,6 +15,7 @@ import variableeconomy.core.api.Reason;
 import variableeconomy.market.api.event.MarketTradeEvent;
 import variableeconomy.market.data.MarketStockData;
 import variableeconomy.market.data.TradeHistory;
+import variableeconomy.market.stock.StockLedger;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -51,6 +53,8 @@ public final class MarketService {
     public enum Result {
         OK, NOT_LISTED, SELL_DISABLED, BUY_DISABLED, NOT_ENOUGH_ITEMS, NO_STOCK, NO_FUNDS, NO_SPACE, PRICE_CHANGED,
         TOO_LARGE,
+        /** A sale would take the stock above its {@code max_stock}, and the item refuses the overflow. */
+        STOCK_FULL,
         /** The player may not use the account named for the trade that way, or can't trade right now (dead). */
         NOT_ALLOWED,
         /** The account named for the trade doesn't exist. */
@@ -127,25 +131,26 @@ public final class MarketService {
         MarketStockData market = MarketStockData.get(server);
         long now = MarketStockData.now(server);
         return MarketCatalog.INSTANCE.get(item).map(entry -> {
-            PriceModel.Inputs inputs = PriceModel.inputs(entry);
+            PriceModel.Inputs inputs = PricingEngine.inputs(entry);
             double factor = currentFactor(entry, inputs, market, now);
-            return new Quote(entry, inputs, factor, PriceModel.unitSellPrice(inputs, factor),
-                    PriceModel.unitBuyPrice(inputs, factor), availableStock(entry, market));
+            return new Quote(entry, inputs, factor, PricingEngine.unitSellPrice(inputs, factor),
+                    PricingEngine.unitBuyPrice(inputs, factor), availableStock(entry, market));
         });
     }
 
     /** The factor an item trades at right now: stored value, recovered to {@code now}, with the model's limits. */
     public static double currentFactor(CatalogEntry entry, PriceModel.Inputs inputs, MarketStockData market, long now) {
         double stored = market.factor(entry.itemId(), now, inputs.recovery(), MarketSettings.intervalTicks());
-        return PriceModel.effectiveFactor(inputs, stored);
+        return PricingEngine.effectiveFactor(inputs, stored);
     }
 
     /**
-     * What the market can sell of an item: empty for unlimited items, otherwise the stored stock. Unlimited is kept
-     * out of band rather than as a sentinel number so it can never leak into stock arithmetic.
+     * What players can buy of an item: empty for unlimited items, otherwise the stock above its minimum
+     * ({@link StockLedger#available}). Unlimited is kept out of band rather than as a sentinel number so it can never
+     * leak into stock arithmetic.
      */
     public static OptionalLong availableStock(CatalogEntry entry, MarketStockData market) {
-        return entry.unlimitedStock() ? OptionalLong.empty() : OptionalLong.of(market.getStock(entry.itemId()));
+        return StockLedger.available(entry, market);
     }
 
     /**
@@ -193,13 +198,17 @@ public final class MarketService {
 
         MarketStockData market = MarketStockData.get(player.server);
         long now = MarketStockData.now(player.server);
-        PriceModel.Inputs inputs = PriceModel.inputs(entry);
+        PriceModel.Inputs inputs = PricingEngine.inputs(entry);
         double factor = currentFactor(entry, inputs, market, now);
-        long unitPrice = PriceModel.unitSellPrice(inputs, factor);
-        PriceModel.Order order = PriceModel.sell(inputs, factor, qty);
+        long unitPrice = PricingEngine.unitSellPrice(inputs, factor);
+        PriceModel.Order order = PricingEngine.sell(inputs, factor, qty);
         long stock = market.getStock(entry.itemId());
-        if (!fitsBank(order) || (!entry.unlimitedStock() && stock > Long.MAX_VALUE - qty)) {
+        Result stockCheck = StockLedger.checkSale(entry, stock, qty);
+        if (!fitsBank(order) || stockCheck == Result.TOO_LARGE) {
             return new TradeResult(Result.TOO_LARGE, 0, unitPrice, 0);
+        }
+        if (stockCheck != Result.OK) {
+            return new TradeResult(stockCheck, 0, unitPrice, order.total());
         }
         if (expected != null && !expected.accepts(order.total(), false)) {
             return new TradeResult(Result.PRICE_CHANGED, 0, unitPrice, order.total());
@@ -215,9 +224,7 @@ public final class MarketService {
 
         // Nothing has changed yet. Everything below always succeeds: the account takes the payment (checked above).
         PlayerItems.remove(player, entry::matches, qty);
-        if (!entry.unlimitedStock()) {
-            market.setStock(entry.itemId(), stock + qty);
-        }
+        StockLedger.applySale(entry, market, qty);
         updateFactor(entry, market, factor, order, now);
         market.recordTrade(entry.itemId(), false, qty, order.total());
         TradeHistory.get(player.server).record(player.getUUID(),
@@ -235,7 +242,8 @@ public final class MarketService {
 
     /**
      * The player buys {@code qty} of {@code item} from the market. An unlimited item never runs out of stock, and
-     * its stored stock is not touched.
+     * its stored stock is not touched. With the server's {@code partial_purchases} on, an order above the available
+     * stock buys what there is instead of failing with {@code NO_STOCK}.
      *
      * @param expectedTotal the total the player was shown; empty to accept the current price
      */
@@ -277,11 +285,17 @@ public final class MarketService {
         }
 
         MarketStockData market = MarketStockData.get(player.server);
+        long stock = market.getStock(entry.itemId());
+        OptionalLong available = StockLedger.available(entry, stock);
+        if (MarketSettings.partialPurchases() && available.isPresent() && available.getAsLong() > 0 && available.getAsLong() < qty) {
+            // The server allows buying what there is: the order shrinks to the available stock.
+            qty = (int) available.getAsLong();
+        }
         long now = MarketStockData.now(player.server);
-        PriceModel.Inputs inputs = PriceModel.inputs(entry);
+        PriceModel.Inputs inputs = PricingEngine.inputs(entry);
         double factor = currentFactor(entry, inputs, market, now);
-        long unitPrice = PriceModel.unitBuyPrice(inputs, factor);
-        PriceModel.Order order = PriceModel.buy(inputs, factor, qty);
+        long unitPrice = PricingEngine.unitBuyPrice(inputs, factor);
+        PriceModel.Order order = PricingEngine.buy(inputs, factor, qty);
         if (!fitsBank(order)) {
             return new TradeResult(Result.TOO_LARGE, 0, unitPrice, 0);
         }
@@ -289,8 +303,7 @@ public final class MarketService {
             return new TradeResult(Result.PRICE_CHANGED, 0, unitPrice, order.total());
         }
 
-        OptionalLong stock = availableStock(entry, market);
-        if (stock.isPresent() && stock.getAsLong() < qty) {
+        if (StockLedger.checkPurchase(entry, stock, qty) != Result.OK) {
             return new TradeResult(Result.NO_STOCK, 0, unitPrice, order.total());
         }
         ItemStack fresh = new ItemStack(entry.item());
@@ -309,9 +322,7 @@ public final class MarketService {
         }
 
         // Money has been taken. Everything below always succeeds: stock and space were checked above.
-        if (stock.isPresent()) {
-            market.setStock(entry.itemId(), stock.getAsLong() - qty);
-        }
+        StockLedger.applyPurchase(entry, market, qty);
         updateFactor(entry, market, factor, order, now);
         market.recordTrade(entry.itemId(), true, qty, order.total());
         TradeHistory.get(player.server).record(player.getUUID(),
@@ -371,7 +382,7 @@ public final class MarketService {
         int interval = MarketSettings.intervalTicks();
         for (CatalogEntry entry : MarketCatalog.INSTANCE.entries()) {
             if (entry.dynamic()) {
-                market.recordHistory(entry.itemId(), currentFactor(entry, PriceModel.inputs(entry), market, now), now, interval);
+                market.recordHistory(entry.itemId(), currentFactor(entry, PricingEngine.inputs(entry), market, now), now, interval);
             }
         }
     }
@@ -386,7 +397,7 @@ public final class MarketService {
         int interval = MarketSettings.intervalTicks();
         for (ResourceLocation id : List.copyOf(market.factorsView().keySet())) {
             BuiltInRegistries.ITEM.getOptional(id).flatMap(MarketCatalog.INSTANCE::get).ifPresent(entry -> {
-                if (market.factor(id, now, PriceModel.inputs(entry).recovery(), interval) == 1.0) {
+                if (market.factor(id, now, PricingEngine.inputs(entry).recovery(), interval) == 1.0) {
                     market.setFactor(id, 1.0, now);
                 }
             });

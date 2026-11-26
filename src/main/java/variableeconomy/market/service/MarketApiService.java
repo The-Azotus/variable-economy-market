@@ -1,5 +1,6 @@
 package variableeconomy.market.service;
 
+import variableeconomy.market.pricing.PricingEngine;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
@@ -68,7 +69,7 @@ public final class MarketApiService implements MarketPrices, MarketTrading {
         if (quote.isEmpty() || !quote.get().entry().canSell()) {
             return OptionalLong.empty();
         }
-        return total(PriceModel.sell(quote.get().inputs(), quote.get().factor(), quantity));
+        return total(PricingEngine.sell(quote.get().inputs(), quote.get().factor(), quantity));
     }
 
     @Override
@@ -79,7 +80,7 @@ public final class MarketApiService implements MarketPrices, MarketTrading {
         if (quote.isEmpty() || !quote.get().entry().canBuy()) {
             return OptionalLong.empty();
         }
-        return total(PriceModel.buy(quote.get().inputs(), quote.get().factor(), quantity));
+        return total(PricingEngine.buy(quote.get().inputs(), quote.get().factor(), quantity));
     }
 
     @Override
@@ -90,7 +91,7 @@ public final class MarketApiService implements MarketPrices, MarketTrading {
         if (entry.isEmpty() || !entry.get().canSell()) {
             return OptionalLong.empty();
         }
-        return total(PriceModel.sell(PriceModel.inputs(entry.get()), 1.0, quantity));
+        return total(PricingEngine.sell(PricingEngine.inputs(entry.get()), 1.0, quantity));
     }
 
     @Override
@@ -169,6 +170,7 @@ public final class MarketApiService implements MarketPrices, MarketTrading {
             case BUY_DISABLED -> MarketResult.BUY_DISABLED;
             case NOT_ENOUGH_ITEMS -> MarketResult.NOT_ENOUGH_ITEMS;
             case NO_STOCK -> MarketResult.NO_STOCK;
+            case STOCK_FULL -> MarketResult.STOCK_FULL;
             case NO_SPACE -> MarketResult.NO_SPACE;
             case NO_FUNDS -> MarketResult.NO_FUNDS;
             case TOO_LARGE -> MarketResult.TOO_LARGE;

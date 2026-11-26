@@ -1,6 +1,8 @@
 package variableeconomy.market;
 
 import net.neoforged.neoforge.common.ModConfigSpec;
+import variableeconomy.market.stock.Overflow;
+import variableeconomy.market.stock.StockPolicy;
 
 /**
  * The market's server config, {@code config/variable_economy_market-server.toml}, loaded when a server starts. The
@@ -19,6 +21,19 @@ public final class MarketConfig {
     public static final ModConfigSpec.IntValue INTERVAL_TICKS;
     public static final ModConfigSpec.DoubleValue FLOOR;
     public static final ModConfigSpec.DoubleValue CEILING;
+    public static final ModConfigSpec.DoubleValue MARKUP;
+    public static final ModConfigSpec.DoubleValue SELL_FEE;
+    public static final ModConfigSpec.BooleanValue CAN_SELL;
+    public static final ModConfigSpec.BooleanValue CAN_BUY;
+    public static final ModConfigSpec.BooleanValue DYNAMIC;
+    public static final ModConfigSpec.ConfigValue<String> DEFAULT_CLASS;
+    public static final ModConfigSpec.EnumValue<StockPolicy> STOCK_POLICY;
+    public static final ModConfigSpec.LongValue START_STOCK;
+    public static final ModConfigSpec.LongValue MIN_STOCK;
+    public static final ModConfigSpec.LongValue MAX_STOCK;
+    public static final ModConfigSpec.EnumValue<Overflow> OVERFLOW;
+    public static final ModConfigSpec.BooleanValue PARTIAL_PURCHASES;
+    public static final ModConfigSpec.BooleanValue BULK_SELLING;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -56,6 +71,58 @@ public final class MarketConfig {
         CEILING = builder
                 .comment("Highest s can rise to from buying.")
                 .defineInRange("ceiling", 5.0, 1.0, 1000.0);
+        builder.pop();
+
+        builder.comment("Defaults for every listed item. An item class, a catalog file, a tag rule or an item edit",
+                "overrides each of them for the items it covers.").push("defaults");
+        MARKUP = builder
+                .comment("Added on top when the market sells: 0.5 means buyers pay 150% of the price.")
+                .defineInRange("markup", 0.5, 0.0, 1000.0);
+        SELL_FEE = builder
+                .comment("Fraction kept back from what the market pays sellers. Nobody receives it.")
+                .defineInRange("sell_fee", 0.0, 0.0, 0.99);
+        CAN_SELL = builder
+                .comment("Whether players may sell listed items to the market.")
+                .define("can_sell", true);
+        CAN_BUY = builder
+                .comment("Whether players may buy listed items from the market.")
+                .define("can_buy", true);
+        DYNAMIC = builder
+                .comment("Whether supply and demand move prices. false keeps every price at its base.")
+                .define("dynamic", true);
+        DEFAULT_CLASS = builder
+                .comment("The item class of entries that name none, such as \"common_resource\". Empty for none.")
+                .define("default_class", "");
+        builder.pop();
+
+        builder.comment("Stock. FINITE: the market holds a stock, may restock, and keeps min_stock back.",
+                "PLAYER_SUPPLIED: only what players sell is in stock; it never restocks.",
+                "UNLIMITED: always in stock, and what players sell leaves the game.").push("stock");
+        STOCK_POLICY = builder
+                .comment("The stock policy of items that don't set one.")
+                .defineEnum("policy", StockPolicy.FINITE);
+        START_STOCK = builder
+                .comment("Stock an item gets the first time it's listed.")
+                .defineInRange("start_stock", 0L, 0L, Long.MAX_VALUE);
+        MIN_STOCK = builder
+                .comment("FINITE only: players can't buy the stock below this.")
+                .defineInRange("min_stock", 0L, 0L, Long.MAX_VALUE);
+        MAX_STOCK = builder
+                .comment("The most the market holds of an item; -1 for no limit.")
+                .defineInRange("max_stock", -1L, -1L, Long.MAX_VALUE);
+        OVERFLOW = builder
+                .comment("What a sale above max_stock does. REFUSE: it's refused and nothing changes.",
+                        "DESTROY: it's paid in full, and the stock stops at the maximum.")
+                .defineEnum("overflow", Overflow.REFUSE);
+        builder.pop();
+
+        builder.push("transactions");
+        PARTIAL_PURCHASES = builder
+                .comment("A purchase of more than is in stock buys what there is, instead of being refused.")
+                .define("partial_purchases", false);
+        BULK_SELLING = builder
+                .comment("Whether players may sell many items at once from the market screen (the Selling box).")
+                .define("bulk_selling", true);
         builder.pop();
 
         SPEC = builder.build();
@@ -106,6 +173,71 @@ public final class MarketConfig {
             public double ceiling() {
                 return MarketConfig.ceiling();
             }
+
+            @Override
+            public double markup() {
+                return get(MARKUP);
+            }
+
+            @Override
+            public double sellFee() {
+                return get(SELL_FEE);
+            }
+
+            @Override
+            public boolean canSell() {
+                return get(CAN_SELL);
+            }
+
+            @Override
+            public boolean canBuy() {
+                return get(CAN_BUY);
+            }
+
+            @Override
+            public boolean dynamic() {
+                return get(DYNAMIC);
+            }
+
+            @Override
+            public String defaultClass() {
+                return get(DEFAULT_CLASS).trim();
+            }
+
+            @Override
+            public StockPolicy stockPolicy() {
+                return get(STOCK_POLICY);
+            }
+
+            @Override
+            public long startStock() {
+                return get(START_STOCK);
+            }
+
+            @Override
+            public long minStock() {
+                return get(MIN_STOCK);
+            }
+
+            @Override
+            public long maxStock() {
+                return get(MAX_STOCK);
+            }
+
+            @Override
+            public Overflow overflow() {
+                return get(OVERFLOW);
+            }
+
+            @Override
+            public boolean partialPurchases() {
+                return get(PARTIAL_PURCHASES);
+            }
+
+            @Override
+            public boolean bulkSelling() {
+                return get(BULK_SELLING);
+            }
         });
     }
 
@@ -113,6 +245,11 @@ public final class MarketConfig {
     public enum AccessMode { COMMAND_AND_BLOCK, BLOCK_ONLY }
 
     // A server config only loads when a server starts, so each getter falls back to the default before then.
+
+    /** A value, or its default before the config has loaded. */
+    public static <T> T get(ModConfigSpec.ConfigValue<T> value) {
+        return SPEC.isLoaded() ? value.get() : value.getDefault();
+    }
 
     public static AccessMode accessMode() {
         return SPEC.isLoaded() ? ACCESS_MODE.get() : ACCESS_MODE.getDefault();

@@ -39,7 +39,8 @@ import java.util.stream.Stream;
  * restored, and restoring a part replaces exactly that part.
  */
 public final class MarketBackup {
-    public static final int FORMAT = 1;
+    /** 2 added item class edits and aliases to {@code edits}. Format 1 backups still restore. */
+    public static final int FORMAT = 2;
     /** Automatic backups (taken before a restore or prune) beyond this many are deleted, oldest first. */
     public static final int AUTOMATIC_KEPT = 20;
     private static final String AUTOMATIC = "_auto-";
@@ -64,8 +65,15 @@ public final class MarketBackup {
      * @param created  when it was taken (an ISO instant)
      * @param gameTime the overworld game time it was taken at
      */
+    /**
+     * A checked backup.
+     *
+     * @param hasClasses whether it holds item class edits; a format 1 backup doesn't, and restoring its edits keeps the
+     *                   class edits there are now
+     */
     public record Contents(String created, long gameTime, Map<ResourceLocation, Long> stock,
-                           Map<ResourceLocation, MarketStockData.Factor> factors, MarketOverrides.Snapshot edits) {
+                           Map<ResourceLocation, MarketStockData.Factor> factors, MarketOverrides.Snapshot edits,
+                           boolean hasClasses) {
     }
 
     /** How a backup differs from the market now, counted for the parts being restored. */
@@ -153,6 +161,12 @@ public final class MarketBackup {
         JsonObject editJson = new JsonObject();
         editJson.add("items", items);
         editJson.add("tags", tags);
+        JsonObject classes = new JsonObject();
+        edits.classes().forEach((id, edit) -> classes.add(id.toString(), edit.toJson()));
+        editJson.add("classes", classes);
+        JsonObject aliases = new JsonObject();
+        edits.aliases().forEach((from, to) -> aliases.addProperty(from.toString(), to.toString()));
+        editJson.add("aliases", aliases);
         json.add("edits", editJson);
         return json;
     }
@@ -181,8 +195,9 @@ public final class MarketBackup {
         if (!(root instanceof JsonObject json)) {
             return ParseResult.failed("The backup isn't a JSON object");
         }
-        if (!json.has("format") || json.get("format").getAsInt() != FORMAT) {
-            return ParseResult.failed("Unknown backup format " + json.get("format") + "; this version reads format " + FORMAT);
+        int format = json.has("format") && json.get("format").isJsonPrimitive() ? json.get("format").getAsInt() : -1;
+        if (format != 1 && format != FORMAT) {
+            return ParseResult.failed("Unknown backup format " + json.get("format") + "; this version reads formats 1 to " + FORMAT);
         }
         Map<ResourceLocation, Long> stock = new LinkedHashMap<>();
         for (Map.Entry<String, JsonElement> entry : object(json, "stock", problems).entrySet()) {
@@ -234,13 +249,34 @@ public final class MarketBackup {
                 }
             }
         }
+        Map<ResourceLocation, MarketOverrides.ClassEdit> classes = new LinkedHashMap<>();
+        Map<ResourceLocation, ResourceLocation> aliases = new LinkedHashMap<>();
+        if (format >= 2) {
+            for (Map.Entry<String, JsonElement> entry : object(edits, "classes", problems).entrySet()) {
+                ResourceLocation id = id(entry.getKey(), "classes", problems);
+                if (!(entry.getValue() instanceof JsonObject edit) || !(edit.get("values") instanceof JsonObject)) {
+                    problems.add("class edit of " + entry.getKey() + " must be an object with \"values\"");
+                } else if (id != null) {
+                    classes.put(id, MarketOverrides.ClassEdit.fromJson(edit));
+                }
+            }
+            for (Map.Entry<String, JsonElement> entry : object(edits, "aliases", problems).entrySet()) {
+                ResourceLocation from = id(entry.getKey(), "aliases", problems);
+                ResourceLocation to = entry.getValue().isJsonPrimitive() ? ResourceLocation.tryParse(entry.getValue().getAsString()) : null;
+                if (to == null) {
+                    problems.add("class alias of " + entry.getKey() + " must name a class, not " + entry.getValue());
+                } else if (from != null) {
+                    aliases.put(from, to);
+                }
+            }
+        }
         if (!problems.isEmpty()) {
             return new ParseResult(Optional.empty(), List.copyOf(problems));
         }
         String created = json.has("created") ? json.get("created").getAsString() : "unknown";
         long gameTime = json.has("game_time") ? json.get("game_time").getAsLong() : 0;
         return new ParseResult(Optional.of(new Contents(created, gameTime, stock, factors,
-                new MarketOverrides.Snapshot(items, tags))), List.of());
+                new MarketOverrides.Snapshot(items, tags, classes, aliases), format >= 2)), List.of());
     }
 
     /** Counts what restoring {@code part} would change. Changes nothing. */
@@ -295,7 +331,13 @@ public final class MarketBackup {
             market.replaceFactors(factors);
         }
         if (part.includes(Part.EDITS)) {
-            edits.restore(backup.edits());
+            MarketOverrides.Snapshot restored = backup.edits();
+            if (!backup.hasClasses()) {
+                // An older backup has no class edits: keep today's.
+                MarketOverrides.Snapshot current = edits.snapshot();
+                restored = new MarketOverrides.Snapshot(restored.items(), restored.tags(), current.classes(), current.aliases());
+            }
+            edits.restore(restored);
         }
     }
 

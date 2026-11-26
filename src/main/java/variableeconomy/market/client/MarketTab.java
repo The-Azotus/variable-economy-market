@@ -231,6 +231,13 @@ final class MarketTab extends ScreenTab {
         }
         int limit = ClientMarketState.maxQuantity();
         int amount = OrderMath.sellAll(held, limit);
+        if (row.room().isPresent() && row.room().getAsLong() < amount) {
+            // The market's stock is near its maximum: offer what it still takes.
+            amount = (int) row.room().getAsLong();
+            screen.setQuantity(Math.max(amount, 1), Component.translatable(amount == 0
+                    ? "screen.variable_economy_market.result.stock_full" : "screen.variable_economy_market.note.max_room"));
+            return;
+        }
         screen.setQuantity(amount, held > limit
                 ? Component.translatable("screen.variable_economy_market.note.capped", PriceFormat.amount(amount), PriceFormat.amount(held))
                 : Component.empty());
@@ -272,7 +279,7 @@ final class MarketTab extends ScreenTab {
                 : Component.translatable("screen.variable_economy_market.sell"));
         buyButton.active = row.canBuy() && row.hasStock(qty) && ClientMarketState.looksAffordable(buyTotal)
                 && ClientMarketState.room(row.item(), stack(row).getMaxStackSize()) >= qty;
-        sellButton.active = row.canSell() && ClientMarketState.held(row.item()) >= qty;
+        sellButton.active = row.canSell() && ClientMarketState.held(row.item()) >= qty && row.hasRoom(qty);
         if (!row.canBuy()) {
             buyButton.setTooltip(null);
         }
@@ -407,7 +414,9 @@ final class MarketTab extends ScreenTab {
                     TEXT_GOOD, x, right, y + 2 * INFO_LINE_HEIGHT);
         } else {
             long stock = row.stock().getAsLong();
-            screen.infoLine(graphics, "col.stock", PriceFormat.amount(stock), stock > 0 ? TEXT : TEXT_BAD, x, right, y + 2 * INFO_LINE_HEIGHT);
+            String shown = row.maxStock().isPresent()
+                    ? PriceFormat.amount(stock) + " / " + PriceFormat.amount(row.maxStock().getAsLong()) : PriceFormat.amount(stock);
+            screen.infoLine(graphics, "col.stock", shown, stock > 0 ? TEXT : TEXT_BAD, x, right, y + 2 * INFO_LINE_HEIGHT);
         }
         int held = ClientMarketState.held(row.item());
         screen.infoLine(graphics, "col.have", PriceFormat.amount(held), held > 0 ? TEXT : TEXT_DIM, x, right, y + 3 * INFO_LINE_HEIGHT);

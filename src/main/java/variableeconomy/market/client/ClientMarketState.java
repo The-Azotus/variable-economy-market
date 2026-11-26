@@ -25,6 +25,7 @@ public final class ClientMarketState {
     private static final Map<ResourceLocation, MarketPayloads.Row> rows = new LinkedHashMap<>();
     private static MarketPayloads.PlayerState player = emptyPlayer();
     private static int maxQuantity = DEFAULT_MAX_QUANTITY;
+    private static boolean bulkSelling = true;
     private static Component status = Component.empty();
     private static boolean statusIsError;
     private static int version;
@@ -51,6 +52,7 @@ public final class ClientMarketState {
         rows.clear();
         snapshot.rows().forEach(row -> rows.put(row.item(), row));
         maxQuantity = snapshot.maxQuantity();
+        bulkSelling = snapshot.bulkSelling();
         MarketModule.LOGGER.debug("Market snapshot: {} rows, order limit {}", rows.size(), maxQuantity);
         version++;
     }
@@ -180,6 +182,7 @@ public final class ClientMarketState {
         clear();
         rows.clear();
         maxQuantity = DEFAULT_MAX_QUANTITY;
+        bulkSelling = true;
     }
 
     public static Map<ResourceLocation, MarketPayloads.Row> rows() {
@@ -206,6 +209,11 @@ public final class ClientMarketState {
     }
 
     /** The server's limit on one order's quantity. */
+    /** Whether the server lets players sell the Selling box (its {@code bulk_selling}). */
+    public static boolean bulkSelling() {
+        return bulkSelling;
+    }
+
     public static int maxQuantity() {
         return maxQuantity;
     }
