@@ -267,7 +267,7 @@ public final class MarketApiTests {
     @GameTest(template = EMPTY)
     public static void everyTradeResultHasAnApiResult(GameTestHelper helper) {
         List<Result> trades = List.of(Result.OK, Result.NOT_LISTED, Result.SELL_DISABLED, Result.BUY_DISABLED, Result.NOT_ENOUGH_ITEMS,
-                Result.NO_STOCK, Result.STOCK_FULL, Result.NO_FUNDS, Result.NO_SPACE, Result.TOO_LARGE, Result.INVALID_QUANTITY, Result.NOT_ALLOWED,
+                Result.NO_STOCK, Result.STOCK_FULL, Result.PRICING_FAILED, Result.NO_FUNDS, Result.NO_SPACE, Result.TOO_LARGE, Result.INVALID_QUANTITY, Result.NOT_ALLOWED,
                 Result.NO_ACCOUNT, Result.BANK_UNAVAILABLE);
         for (Result result : trades) {
             try {

@@ -7,7 +7,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /** The market's packets. */
 public final class MarketNetwork {
-    private static final String PROTOCOL_VERSION = "18";
+    private static final String PROTOCOL_VERSION = "19";
 
     private MarketNetwork() {
     }
@@ -34,6 +34,13 @@ public final class MarketNetwork {
                 MarketSync.handleHistoryRequest(payload, player);
             }
         });
+        registrar.playToServer(MarketPayloads.QuoteRequest.TYPE, MarketPayloads.QuoteRequest.CODEC, (payload, context) -> {
+            if (context.player() instanceof ServerPlayer player) {
+                MarketSync.handleQuoteRequest(payload, player);
+            }
+        });
+        registrar.playToClient(MarketPayloads.QuoteTable.TYPE, MarketPayloads.QuoteTable.CODEC,
+                (payload, context) -> ClientMarketState.applyQuote(payload));
         registrar.playToServer(MarketPayloads.TradesRequest.TYPE, MarketPayloads.TradesRequest.CODEC, (payload, context) -> {
             if (context.player() instanceof ServerPlayer player) {
                 MarketSync.handleTradesRequest(player);

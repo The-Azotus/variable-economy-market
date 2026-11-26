@@ -146,7 +146,7 @@ public final class MarketModule {
     /** Checked once config and catalog are both loaded, since entries inherit config defaults. */
     private static void warnAboutArbitrage() {
         for (CatalogEntry entry : MarketCatalog.INSTANCE.entries()) {
-            PricingEngine.arbitrageRisk(PricingEngine.inputs(entry)).ifPresent(reason -> LOGGER.warn(
+            PricingEngine.arbitrageRisk(entry).ifPresent(reason -> LOGGER.warn(
                     "Market item {}: a round trip may make a profit ({})", entry.itemId(), reason));
         }
     }

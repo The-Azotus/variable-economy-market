@@ -87,6 +87,8 @@
   "screen.variable_economy_market.result.not_enough_items": "You don't have that many (enchanted, damaged or renamed copies don't count)",
   "screen.variable_economy_market.result.no_stock": "The market doesn't have that many in stock",
   "screen.variable_economy_market.result.stock_full": "The market's stock of that item is full",
+  "screen.variable_economy_market.result.pricing_failed": "The market can't price that item right now",
+  "screen.variable_economy_market.quoting": "Getting the price from the market…",
   "screen.variable_economy_market.note.max_room": "All the market has room for",
   "screen.variable_economy_market.sellbox.off": "Selling several items at once is turned off on this server",
   "screen.variable_economy_market.result.no_funds": "Your bank account can't cover that",

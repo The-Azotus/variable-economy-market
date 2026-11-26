@@ -13,6 +13,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 
 import java.math.RoundingMode;
+import java.util.OptionalLong;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -55,6 +56,7 @@ final class MarketTab extends ScreenTab {
     @Nullable
     private MarketPayloads.Row totalsRow;
     private int totalsQty = -1;
+    private MarketPayloads.QuoteTable totalsTable;
     private long buyTotal;
     private long sellTotal;
 
@@ -155,9 +157,9 @@ final class MarketTab extends ScreenTab {
         if (row == null || ticksSinceHistoryRequest < 10) {
             return;
         }
-        if (!row.item().equals(historyFor) || row.factor() != historyFactor) {
+        if (!row.item().equals(historyFor) || row.index() != historyFactor) {
             historyFor = row.item();
-            historyFactor = row.factor();
+            historyFactor = row.index();
             ticksSinceHistoryRequest = 0;
             PacketDistributor.sendToServer(new MarketPayloads.HistoryRequest(row.item()));
         }
@@ -201,7 +203,13 @@ final class MarketTab extends ScreenTab {
         int limit = ClientMarketState.maxQuantity();
         long room = ClientMarketState.room(row.item(), stack(row).getMaxStackSize());
         long balance = ClientMarketState.balance();
-        int best = OrderMath.maxBuy(row.inputs(), row.factor(), balance, row.stock(), room, limit);
+        java.util.Optional<MarketPayloads.QuoteTable> table = ClientMarketState.quote(row.item());
+        if (table.isEmpty()) {
+            screen.quantityNote = Component.translatable("screen.variable_economy_market.quoting");
+            screen.quantityNoteFor = screen.quantityValue();
+            return;
+        }
+        int best = OrderMath.maxBuy(table.get().buy(), balance, row.stock(), room, limit);
         if (best == 0) {
             String reason = !row.hasStock(1) ? "none_stock" : room < 1 ? "none_room" : "none_afford";
             screen.quantityNote = Component.translatable("screen.variable_economy_market.note." + reason);
@@ -260,26 +268,33 @@ final class MarketTab extends ScreenTab {
             totalsRow = null; // So the totals and their tooltips are rebuilt when the order is valid again.
             return;
         }
-        if (row != totalsRow || qty != totalsQty) {
-            // Each unit moves the price, so totals come from the same model the server uses, not unit price × qty.
+        // Each unit moves the price, so totals are the server's, not unit price × qty. Until they arrive, the
+        // buttons wait.
+        java.util.Optional<MarketPayloads.QuoteTable> table = ClientMarketState.quote(row.item());
+        OptionalLong buyQuote = table.map(t -> t.buyTotal(qty)).orElse(OptionalLong.empty());
+        OptionalLong sellQuote = table.map(t -> t.sellTotal(qty)).orElse(OptionalLong.empty());
+        if (row != totalsRow || qty != totalsQty || table.orElse(null) != totalsTable) {
             totalsRow = row;
             totalsQty = qty;
-            buyTotal = row.buyTotal(qty);
-            sellTotal = row.sellTotal(qty);
-            buyButton.setTooltip(Tooltip.create(Component.translatable("screen.variable_economy_market.average",
-                    PriceFormat.money(PriceFormat.decimal(OrderMath.average(buyTotal, qty))))));
-            sellButton.setTooltip(Tooltip.create(Component.translatable("screen.variable_economy_market.average",
-                    PriceFormat.money(PriceFormat.decimal(OrderMath.average(sellTotal, qty))))));
+            totalsTable = table.orElse(null);
+            buyTotal = buyQuote.orElse(0);
+            sellTotal = sellQuote.orElse(0);
+            buyButton.setTooltip(Tooltip.create(buyQuote.isPresent()
+                    ? Component.translatable("screen.variable_economy_market.average", PriceFormat.money(PriceFormat.decimal(OrderMath.average(buyTotal, qty))))
+                    : Component.translatable("screen.variable_economy_market.quoting")));
+            sellButton.setTooltip(Tooltip.create(sellQuote.isPresent()
+                    ? Component.translatable("screen.variable_economy_market.average", PriceFormat.money(PriceFormat.decimal(OrderMath.average(sellTotal, qty))))
+                    : Component.translatable("screen.variable_economy_market.quoting")));
         }
-        buyButton.setMessage(row.canBuy()
+        buyButton.setMessage(row.canBuy() && buyQuote.isPresent()
                 ? Component.translatable("screen.variable_economy_market.buy_for", PriceFormat.amount(buyTotal))
                 : Component.translatable("screen.variable_economy_market.buy"));
-        sellButton.setMessage(row.canSell()
+        sellButton.setMessage(row.canSell() && sellQuote.isPresent()
                 ? Component.translatable("screen.variable_economy_market.sell_for", PriceFormat.amount(sellTotal))
                 : Component.translatable("screen.variable_economy_market.sell"));
-        buyButton.active = row.canBuy() && row.hasStock(qty) && ClientMarketState.looksAffordable(buyTotal)
+        buyButton.active = row.canBuy() && buyQuote.isPresent() && row.hasStock(qty) && ClientMarketState.looksAffordable(buyTotal)
                 && ClientMarketState.room(row.item(), stack(row).getMaxStackSize()) >= qty;
-        sellButton.active = row.canSell() && ClientMarketState.held(row.item()) >= qty && row.hasRoom(qty);
+        sellButton.active = row.canSell() && sellQuote.isPresent() && ClientMarketState.held(row.item()) >= qty && row.hasRoom(qty);
         if (!row.canBuy()) {
             buyButton.setTooltip(null);
         }
@@ -294,8 +309,11 @@ final class MarketTab extends ScreenTab {
         if (row == null || qty <= 0 || qty > ClientMarketState.maxQuantity()) {
             return;
         }
-        MarketPayloads.TradeRequest request = new MarketPayloads.TradeRequest(buy, row.item(), qty,
-                buy ? row.buyTotal(qty) : row.sellTotal(qty));
+        OptionalLong quoted = buy ? ClientMarketState.buyTotal(row.item(), qty) : ClientMarketState.sellTotal(row.item(), qty);
+        if (quoted.isEmpty()) {
+            return; // Not quoted yet: the button isn't active either.
+        }
+        MarketPayloads.TradeRequest request = new MarketPayloads.TradeRequest(buy, row.item(), qty, quoted.getAsLong());
         ClientMarketState.sent(request);
         PacketDistributor.sendToServer(request);
     }
@@ -395,9 +413,9 @@ final class MarketTab extends ScreenTab {
 
     /** ▲ when the item trades above its base price, ▼ below; nothing within half a percent of it. */
     private void renderTrend(GuiGraphics graphics, MarketPayloads.Row row, int x, int y) {
-        if (row.factor() > 1 + TREND_THRESHOLD) {
+        if (row.index() > 1 + TREND_THRESHOLD) {
             graphics.drawString(screen.font(), "▲", x, y, TEXT_BAD, false);
-        } else if (row.factor() < 1 - TREND_THRESHOLD) {
+        } else if (row.index() < 1 - TREND_THRESHOLD) {
             graphics.drawString(screen.font(), "▼", x, y, TEXT_GOOD, false);
         }
     }
@@ -420,7 +438,7 @@ final class MarketTab extends ScreenTab {
         }
         int held = ClientMarketState.held(row.item());
         screen.infoLine(graphics, "col.have", PriceFormat.amount(held), held > 0 ? TEXT : TEXT_DIM, x, right, y + 3 * INFO_LINE_HEIGHT);
-        double factor = row.factor();
+        double factor = row.index();
         int factorColor = factor > 1 + TREND_THRESHOLD ? TEXT_BAD : factor < 1 - TREND_THRESHOLD ? TEXT_GOOD : TEXT;
         screen.infoLine(graphics, "col.vs_base", percent(factor), factorColor, x, right, y + 4 * INFO_LINE_HEIGHT);
     }
@@ -471,7 +489,7 @@ final class MarketTab extends ScreenTab {
         }
         // The row's factor is the freshest value; it holds from the last point until now.
         ticks[count] = Math.max(now, count > 0 ? ticks[count - 1] : now);
-        values[count] = (float) row.factor();
+        values[count] = (float) row.index();
         long start = Math.min(ticks[0], now - MIN_CHART_TICKS);
         double low = 1.0;
         double high = 1.0;
@@ -506,7 +524,7 @@ final class MarketTab extends ScreenTab {
         return List.of(
                 Component.translatable("screen.variable_economy_market.history.title", minutes),
                 Component.translatable("screen.variable_economy_market.history.range", percent(low), percent(high)).withColor(TEXT_DIM),
-                Component.translatable("screen.variable_economy_market.history.now", percent(row.factor())).withColor(TEXT_MONEY));
+                Component.translatable("screen.variable_economy_market.history.now", percent(row.index())).withColor(TEXT_MONEY));
     }
 
     private static String percent(double factor) {
@@ -516,9 +534,9 @@ final class MarketTab extends ScreenTab {
     /** The item's own tooltip plus the exact prices, which the list may abbreviate. */
     private List<Component> tooltip(MarketPayloads.Row row) {
         List<Component> lines = new ArrayList<>(getTooltipFromItem(screen.minecraft(), stack(row)));
-        if (Math.abs(row.factor() - 1) > TREND_THRESHOLD) {
+        if (Math.abs(row.index() - 1) > TREND_THRESHOLD) {
             lines.add(Component.translatable("screen.variable_economy_market.tooltip.factor",
-                    String.format(Locale.ROOT, "%.1f", row.factor() * 100)).withColor(row.factor() > 1 ? TEXT_BAD : TEXT_GOOD));
+                    String.format(Locale.ROOT, "%.1f", row.index() * 100)).withColor(row.index() > 1 ? TEXT_BAD : TEXT_GOOD));
         }
         lines.add(row.canSell()
                 ? Component.translatable("screen.variable_economy_market.tooltip.sell",

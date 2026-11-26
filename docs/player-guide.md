@@ -32,7 +32,7 @@ Click an item to select it. Set a quantity with the box and the **−** / **+** 
 
 These only fill in the quantity; you still click **Buy** or **Sell**. The text beside them says what limited the amount, for example *"All you can afford"* or *"640 of 1,000 (limit)"*. Otherwise it shows the order limit, and turns red if the quantity is over it.
 
-The **Buy** and **Sell** buttons show the total for that quantity; hover over one for the average price per item. They're greyed out if you can't afford the order, don't hold enough, don't have room, the market is out of stock, or (for Sell) the market's stock of the item is full. **All** then offers only what the market still takes, and so does the Selling box. You never get a worse deal than the button shows: if the price moves in your favour just as you click, the trade goes through at the better price; if it moves against you, nothing happens and the button shows the new total.
+The **Buy** and **Sell** buttons show the total for that quantity; hover over one for the average price per item. They're greyed out if you can't afford the order, don't hold enough, don't have room, the market is out of stock, or (for Sell) the market's stock of the item is full. **All** then offers only what the market still takes, and so does the Selling box. The totals come from the server, so a moment after you change the quantity the button shows its total (until then it's greyed out). You never get a worse deal than the button shows: if the price moves in your favour just as you click, the trade goes through at the better price; if it moves against you, nothing happens and the button shows the new total.
 
 Next to the selected item, a small line shows its price over the last hour or so; the dotted line is the normal price. Hover over it for the low, the high and the current price. On a wide screen the panel also lists the item's buy and sell price, stock, how many you have, and its price as a percentage of normal (**Vs. base**).
 
@@ -94,6 +94,7 @@ If an item has no such line, the market doesn't buy it. To turn the line off, se
 | *Sold N items for X* | The Selling box sold everything in it. If some items stayed in the box, the message says how many: hover over them to see why. |
 | *You don't have that many (enchanted, damaged or renamed copies don't count)* | You hold fewer plain copies than you tried to sell. |
 | *The market doesn't have that many in stock* | Try a smaller quantity. The server may keep part of an item's stock back. |
+| *The market can't price that item right now* | Something is wrong with how the server prices it; nothing was bought or sold. Tell an admin. |
 | *The market's stock of that item is full* | The market holds as many as it takes; sell fewer, or wait until players buy some. |
 | *Your bank account can't cover that* | Not enough money for this order. |
 | *Not enough room in your inventory* | Make space and try again. |

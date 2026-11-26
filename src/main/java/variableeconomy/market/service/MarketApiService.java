@@ -1,6 +1,8 @@
 package variableeconomy.market.service;
 
 import variableeconomy.market.pricing.PricingEngine;
+import variableeconomy.market.pricing.PricingException;
+import variableeconomy.market.data.MarketStockData;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
@@ -69,7 +71,7 @@ public final class MarketApiService implements MarketPrices, MarketTrading {
         if (quote.isEmpty() || !quote.get().entry().canSell()) {
             return OptionalLong.empty();
         }
-        return total(PricingEngine.sell(quote.get().inputs(), quote.get().factor(), quantity));
+        return total(() -> PricingEngine.sell(quote.get().priced(), quantity));
     }
 
     @Override
@@ -80,7 +82,7 @@ public final class MarketApiService implements MarketPrices, MarketTrading {
         if (quote.isEmpty() || !quote.get().entry().canBuy()) {
             return OptionalLong.empty();
         }
-        return total(PricingEngine.buy(quote.get().inputs(), quote.get().factor(), quantity));
+        return total(() -> PricingEngine.buy(quote.get().priced(), quantity));
     }
 
     @Override
@@ -91,7 +93,7 @@ public final class MarketApiService implements MarketPrices, MarketTrading {
         if (entry.isEmpty() || !entry.get().canSell()) {
             return OptionalLong.empty();
         }
-        return total(PricingEngine.sell(PricingEngine.inputs(entry.get()), 1.0, quantity));
+        return total(() -> PricingEngine.sell(PricingEngine.atRest(MarketStockData.get(server), entry.get(), MarketStockData.now(server)), quantity));
     }
 
     @Override
@@ -102,7 +104,12 @@ public final class MarketApiService implements MarketPrices, MarketTrading {
         if (quote.isEmpty()) {
             return OptionalLong.empty();
         }
-        Optional<BigDecimal> unit = MarketService.lowestUnitBuyPrice(quote.get().entry(), quote.get().inputs(), quote.get().factor());
+        Optional<BigDecimal> unit;
+        try {
+            unit = PricingEngine.lowestUnitCharge(quote.get().priced());
+        } catch (PricingException e) {
+            return OptionalLong.empty();
+        }
         if (unit.isEmpty()) {
             return OptionalLong.empty();
         }
@@ -110,8 +117,14 @@ public final class MarketApiService implements MarketPrices, MarketTrading {
         return cost.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0 ? OptionalLong.empty() : OptionalLong.of(cost.longValueExact());
     }
 
-    private static OptionalLong total(PriceModel.Order order) {
-        return order.overflow() ? OptionalLong.empty() : OptionalLong.of(order.total());
+    /** An order's total; empty if it overflows or its price can't be worked out. */
+    private static OptionalLong total(java.util.function.Supplier<PricingEngine.Order> pricing) {
+        try {
+            PricingEngine.Order order = pricing.get();
+            return order.overflow() ? OptionalLong.empty() : OptionalLong.of(order.total());
+        } catch (PricingException e) {
+            return OptionalLong.empty();
+        }
     }
 
     private static void checkQuantity(int quantity) {
@@ -175,6 +188,7 @@ public final class MarketApiService implements MarketPrices, MarketTrading {
             case NO_FUNDS -> MarketResult.NO_FUNDS;
             case TOO_LARGE -> MarketResult.TOO_LARGE;
             case INVALID_QUANTITY -> MarketResult.INVALID_QUANTITY;
+            case PRICING_FAILED -> MarketResult.PRICING_FAILED;
             case NOT_ALLOWED -> MarketResult.NOT_ALLOWED;
             case NO_ACCOUNT -> MarketResult.NO_ACCOUNT;
             case BANK_UNAVAILABLE, PRICE_CHANGED -> MarketResult.BANK_UNAVAILABLE;

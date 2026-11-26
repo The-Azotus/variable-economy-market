@@ -64,7 +64,7 @@ public final class MarketDiagnostics {
         for (CatalogEntry entry : entries) {
             ResourceLocation id = entry.itemId();
             PriceModel.Inputs inputs = PricingEngine.inputs(entry);
-            PricingEngine.arbitrageRisk(inputs).ifPresent(reason -> findings.add(new Finding(Severity.WARNING,
+            PricingEngine.arbitrageRisk(entry).ifPresent(reason -> findings.add(new Finding(Severity.WARNING,
                     id + ": a round trip can make a profit (" + reason + ")")));
             if (!entry.unlimitedStock() && entry.canBuy() && !entry.canSell() && market.getStock(id) == 0) {
                 findings.add(new Finding(Severity.WARNING, id + " can never be bought: the market doesn't buy it, so its stock "
@@ -163,7 +163,7 @@ public final class MarketDiagnostics {
     public static SortedSet<ResourceLocation> unregisteredItems(MarketStockData market, MarketOverrides.Snapshot overrides) {
         SortedSet<ResourceLocation> ids = new TreeSet<>();
         ids.addAll(market.view().keySet());
-        ids.addAll(market.factorsView().keySet());
+        ids.addAll(market.pricesView().keySet());
         ids.addAll(market.historyView().keySet());
         ids.addAll(market.itemTotalsView().keySet());
         ids.addAll(overrides.items().keySet());

@@ -16,6 +16,8 @@ import variableeconomy.core.api.AccountId;
 import variableeconomy.core.api.CoreApi;
 import variableeconomy.market.data.MarketStockData;
 import variableeconomy.market.stock.StockLedger;
+import variableeconomy.market.pricing.PricingEngine;
+import variableeconomy.market.pricing.PricingException;
 import variableeconomy.market.data.TradeHistory;
 import variableeconomy.market.menu.MarketMenu;
 import variableeconomy.market.service.MarketService;
@@ -97,7 +99,7 @@ public final class MarketSync {
     /** After an item's stock or price changed: every player who can see it gets the new row in the same tick. */
     public static void broadcastRow(MinecraftServer server, Item item) {
         row(server, item).ifPresent(row -> {
-            MarketModule.LOGGER.debug("Market row update for {} (stock {}, factor {})", row.item(), row.stock(), row.factor());
+            MarketModule.LOGGER.debug("Market row update for {} (stock {}, price index {})", row.item(), row.stock(), row.index());
             MarketPayloads.RowUpdate update = new MarketPayloads.RowUpdate(List.of(row));
             if (!CoreApi.itemGate().canLockAnything()) {
                 PacketDistributor.sendToAllPlayers(update);
@@ -114,7 +116,7 @@ public final class MarketSync {
     /** At a recovery step only items whose price is away from base can have moved, so send just those. */
     private static void broadcastRecoveredRows(MinecraftServer server) {
         Map<Item, MarketPayloads.Row> rows = new HashMap<>();
-        for (ResourceLocation id : MarketStockData.get(server).factorsView().keySet()) {
+        for (ResourceLocation id : MarketStockData.get(server).pricesView().keySet()) {
             BuiltInRegistries.ITEM.getOptional(id).ifPresent(item -> row(server, item).ifPresent(row -> rows.put(item, row)));
         }
         if (rows.isEmpty()) {
@@ -168,6 +170,7 @@ public final class MarketSync {
     }
 
     public static void tick(MinecraftServer server) {
+        quotesThisTick.clear();
         resendStaleCatalogs(server);
         // Recovery steps happen server-wide at interval boundaries; refresh open screens when any price moved.
         long now = MarketStockData.now(server);
@@ -321,9 +324,45 @@ public final class MarketSync {
     private static Optional<MarketPayloads.Row> row(MinecraftServer server, Item item) {
         MarketStockData market = MarketStockData.get(server);
         return MarketService.quote(server, item).map(q -> new MarketPayloads.Row(
-                q.entry().itemId(), q.entry().canSell(), q.entry().canBuy(), q.stock(), q.inputs(), q.factor(),
+                q.entry().itemId(), q.entry().canSell(), q.entry().canBuy(), q.stock(), q.pays(), q.charges(), q.factor(),
                 StockLedger.room(q.entry(), market),
                 q.entry().unlimitedStock() ? OptionalLong.empty() : q.entry().stock().maxStock()));
+    }
+
+    /** Quote tables a player may still ask for this tick; tooltips ask as the mouse moves, so this keeps it cheap. */
+    private static final int QUOTES_PER_TICK = 8;
+    private static final Map<UUID, Integer> quotesThisTick = new HashMap<>();
+
+    /**
+     * Answers a quote request: the totals for every quantity a trade can have, priced by the server. Display only:
+     * the trade is priced again when it happens. Works without the screen open, for tooltips.
+     */
+    static void handleQuoteRequest(MarketPayloads.QuoteRequest request, ServerPlayer player) {
+        if (!MarketService.canTrade(player) || quotesThisTick.merge(player.getUUID(), 1, Integer::sum) > QUOTES_PER_TICK) {
+            return;
+        }
+        PacketDistributor.sendToPlayer(player, quoteTable(player, request.item()));
+    }
+
+    /** The totals for an item as {@code player} would trade it; empty sides for what can't be traded. */
+    public static MarketPayloads.QuoteTable quoteTable(ServerPlayer player, ResourceLocation id) {
+        long[] none = new long[0];
+        Optional<Item> item = BuiltInRegistries.ITEM.getOptional(id);
+        if (item.isEmpty() || CoreApi.itemGate().isLocked(player, item.get())) {
+            return new MarketPayloads.QuoteTable(id, none, none);
+        }
+        Optional<MarketService.Quote> quote = MarketService.quote(player.server, item.get());
+        if (quote.isEmpty()) {
+            return new MarketPayloads.QuoteTable(id, none, none);
+        }
+        int size = Math.min(MarketSettings.maxQuantityPerRequest(), MarketPayloads.MAX_QUOTED_QUANTITY);
+        try {
+            long[] sell = quote.get().entry().canSell() ? PricingEngine.totals(quote.get().priced(), false, size) : none;
+            long[] buy = quote.get().entry().canBuy() ? PricingEngine.totals(quote.get().priced(), true, size) : none;
+            return new MarketPayloads.QuoteTable(id, sell, buy);
+        } catch (PricingException e) {
+            return new MarketPayloads.QuoteTable(id, none, none);
+        }
     }
 
     /**

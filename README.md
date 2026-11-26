@@ -6,6 +6,7 @@ This repository is the **market**, an optional add-on for [Variable Economy](htt
 
 - **One market for the whole server.** Everything players sell goes into a shared stock that everyone buys from, at the same prices for every player.
 - **Prices that move.** Selling an item lowers its price and buying raises it. Prices drift back toward normal over time, and buying something and selling it straight back always loses a little, so there's no free profit.
+- **Pricing your way.** Each item, class or the whole server picks how it's priced: supply and demand (the default), a fixed price, a price set by the market's stock, or one set by recent net demand, with optional price limits.
 - **Stock your way.** Each item's stock is finite (with an optional minimum, maximum and slow restocking), supplied only by players, or unlimited.
 - **Item classes.** Groups of items share pricing and stock behaviour: common resources stay stable, while rare items swing hard and recover slowly, so dumping a pile of something valuable doesn't pay. Admins can make and change classes in game.
 - **The Market Terminal.** A craftable block that opens the market's screen: a searchable list with prices, stock and a price chart, Buy and Sell, your recent trades, and a **Selling box** for selling many different items at once. Players can also open it with `/market` if the server allows it.

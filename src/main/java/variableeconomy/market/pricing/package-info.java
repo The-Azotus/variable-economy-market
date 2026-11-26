@@ -1,5 +1,5 @@
 /**
- * The pricing engine: what the server prices trades with. Today it runs {@link variableeconomy.market.service.PriceModel}.
+ * The pricing engine: providers, the checks every price passes, and how an order is priced unit by unit.
  * <p>
  * Internal: not part of any module's API; it may change in any release.
  */

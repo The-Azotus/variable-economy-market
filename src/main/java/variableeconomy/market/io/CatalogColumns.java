@@ -18,7 +18,7 @@ final class CatalogColumns {
     static final String IN_CATALOG = "in_catalog";
     static final String BASE_PRICE = "base_price";
 
-    enum Kind { BOOLEAN, WHOLE_NUMBER, DECIMAL, TEXT }
+    enum Kind { BOOLEAN, WHOLE_NUMBER, DECIMAL, TEXT, JSON }
 
     /**
      * Optional catalog fields, in column order. A blank cell means "not set": the item's class, or else the catalog
@@ -37,6 +37,7 @@ final class CatalogColumns {
                     case WHOLE, LONG -> Kind.WHOLE_NUMBER;
                     case DECIMAL -> Kind.DECIMAL;
                     case CLASS, CHOICE -> Kind.TEXT;
+                    case OBJECT -> Kind.JSON;
                 });
             }
         }

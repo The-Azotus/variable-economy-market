@@ -72,6 +72,9 @@ public final class MarketSettings {
          */
         double ceiling();
 
+        /** @return the pricing provider of items that name none (pricing.provider) */
+        String pricingProvider();
+
         /** @return the default markup (defaults.markup) */
         double markup();
 
@@ -168,6 +171,11 @@ public final class MarketSettings {
     /** The default price ceiling (pricing.ceiling). */
     public static double ceiling() {
         return source().ceiling();
+    }
+
+    /** The pricing provider of items that name none (pricing.provider). */
+    public static String pricingProvider() {
+        return source().pricingProvider();
     }
 
     /** The default markup (defaults.markup). */

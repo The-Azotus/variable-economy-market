@@ -481,6 +481,32 @@ Every listed item has a `stock_policy`:
 
 With the server config's `transactions.partial_purchases` on, a purchase of more than there is buys what there is instead of being refused.
 
+## Pricing providers
+
+An item's `pricing` says how it's priced. Every provider prices one unit at a time, so a large order moves the price as it goes, and the order's total is rounded once (down when the market pays, up when it charges).
+
+| Provider | Prices | Settings in `pricing` |
+| --- | --- | --- |
+| `price_factor` (the default) | [Supply and demand](#supply-and-demand): a factor that each sale lowers and each purchase raises, recovering toward normal over time. | none: it reads the fields `sell_impact`, `buy_impact`, `recovery`, `floor`, `ceiling` and `min_buy_markup` |
+| `fixed` | Always the base price, less `sell_fee` or plus `markup`. Every item with `dynamic: false` is priced this way, whatever its `pricing`. | none |
+| `stock_based` | From the market's stock: `base × (reference_stock ÷ stock)^elasticity`, held between `floor` and `ceiling`. An item is dear when the market holds little and cheap when it holds a lot; unlimited stock is priced at base. | `elasticity` (0–5, default 0.5); `reference_stock`, the stock at which the price is normal (default `target_stock`, else half of `max_stock`, else 64) |
+| `supply_demand` | From recent demand: units bought minus units sold, fading toward 0 by `recovery` at each step. `depth` more units bought than sold doubles the price; as many more sold halves it; held between `floor` and `ceiling`. | `depth` (default 256) |
+
+Write it as an object, or just the provider's name:
+
+```json
+{ "item": "minecraft:diamond", "base_price": 512, "pricing": { "provider": "stock_based", "elasticity": 0.8 } },
+{ "item": "minecraft:wheat",   "base_price": 2,   "pricing": "supply_demand" }
+```
+
+- `pricing` can be set wherever other fields can: the server config (`pricing.provider`), a class, a file's `defaults`, an entry, a tag rule or an item edit (`/market admin set <item> pricing <provider>`). Unlike other fields, the **whole object is replaced** by the strongest layer that sets it, since one provider's settings mean nothing to another. `info` shows which layer chose it.
+- An unknown provider, or a setting it doesn't take or out of its range, refuses the entry with the reason, like any bad field.
+- **`min_price` and `max_price`** (bits per unit, decimals allowed) hold every unit's price within limits, whatever the provider says.
+- **Every price is checked.** One that isn't a number or is negative, or a provider that fails, refuses the trade ("The market can't price that item right now"), changes nothing, and logs the reason at most once a minute per item. The market never charges less for a unit than it would pay for it.
+- **Round trips.** `stock_based` and `supply_demand` price a sale at the state before the unit and a purchase at the state after it, so buying a batch and selling it straight back (or the reverse) walks the same prices and can't profit. `price_factor` keeps its own check (see [Supply and demand](#supply-and-demand)).
+- Switching an item to another provider starts it at that provider's normal price; the old provider's state is kept in case you switch back. `/market admin resetprice` puts any provider back to normal.
+- Add-ons that pay for items (such as contracts) stay below the least an item could ever cost to buy: the provider's own bound, or `min_price` if that is higher.
+
 ## Catalog fields
 
 Prices are whole numbers of **bits**, the unit of core's bank and coins. These fields are used in catalog files, spreadsheet columns and `/market admin set`.
@@ -502,7 +528,9 @@ Prices are whole numbers of **bits**, the unit of core's bank and coins. These f
 | `overflow` | server config (`refuse`) | What a sale above `max_stock` does: `refuse` or `destroy`. |
 | `target_stock` | none | Finite only: restocking stops here. |
 | `restock` | `0` | Finite only: units added at each recovery step, up to `target_stock`. |
-| `dynamic` | server config (`true`) | Whether supply and demand move this item's price. `false` keeps it fixed at base. |
+| `pricing` | server config (`price_factor`) | The [pricing provider](#pricing-providers) and its settings, such as `{ "provider": "stock_based", "elasticity": 0.8 }`, or just `"stock_based"`. Replaced whole by a stronger layer. |
+| `min_price`, `max_price` | none | The least and most one unit may pay or cost, in bits. |
+| `dynamic` | server config (`true`) | Whether supply and demand move this item's price. `false` keeps it fixed at base (the `fixed` provider). |
 | `min_buy_markup` | same as `markup` | Unlimited items only: the lowest markup the buy price can fall to as players sell the item. If you set it, it must be above 0 and no higher than `markup`. |
 | `sell_impact` | server config | How much each unit sold lowers the price. See [Supply and demand](#supply-and-demand). |
 | `buy_impact` | server config | How much each unit bought raises the price. |
@@ -514,7 +542,7 @@ There are no `contract_*` fields. Contracts are defined by the [contracts add-on
 
 ## Supply and demand
 
-Each item has a **price factor**, written `s`, that starts at 1.0. The two prices at any moment are:
+This is the `price_factor` [pricing provider](#pricing-providers), the default. Each item has a **price factor**, written `s`, that starts at 1.0. The two prices at any moment are:
 
 - **Market pays:** `base_price × s × (1 − sell_fee)`
 - **Market charges:** `base_price × s × (1 + markup)`
@@ -565,6 +593,7 @@ The market's server config is `config/variable_economy_market-server.toml`, crea
 | `pricing.interval_ticks` | 1200 | 1 – 1,728,000 | Game ticks between recovery steps. 20 ticks is 1 second. |
 | `pricing.floor` | 0.2 | 0.001 – 1 | Lowest factor selling can reach. |
 | `pricing.ceiling` | 5.0 | 1 – 1000 | Highest factor buying can reach. |
+| `pricing.provider` | `price_factor` | a provider's name | The [pricing provider](#pricing-providers) of items that name none. An unknown name falls back to `price_factor`. |
 | `defaults.markup`, `defaults.sell_fee` | 0.5, 0.0 | as the fields | The markup and sell fee of items nothing else sets them for. |
 | `defaults.can_sell`, `defaults.can_buy`, `defaults.dynamic` | true | | The same for these fields. |
 | `defaults.default_class` | `""` | a class name | The class of entries that name none. Empty for none. |
@@ -613,7 +642,7 @@ Which item data doesn't stop a copy counting as plain, for market sales and the 
 | `mod_id`, `display_name`, `max_stack_size`, `in_catalog` | No | For your reference while pricing. |
 | `base_price` | Yes, required | Whole number, 1 or more. Blank means "don't import this row". |
 | `class` | Yes | An [item class](#item-classes), such as `rare_resource`. Blank means none. |
-| `markup`, `sell_fee`, `can_sell`, `can_buy`, `stock_policy`, `start_stock`, `min_stock`, `max_stock`, `overflow`, `target_stock`, `restock`, `dynamic`, `min_buy_markup` | Yes | Blank means "use the class's value, or else the default". An `unlimited_stock` column (`true`/`false`), from older exports, still imports. |
+| `markup`, `sell_fee`, `can_sell`, `can_buy`, `stock_policy`, `start_stock`, `min_stock`, `max_stock`, `overflow`, `target_stock`, `restock`, `pricing`, `min_price`, `max_price`, `dynamic`, `min_buy_markup` | Yes | Blank means "use the class's value, or else the default". An `unlimited_stock` column (`true`/`false`), from older exports, still imports. |
 | `sell_impact`, `buy_impact`, `recovery`, `floor`, `ceiling` | Yes | Per-item overrides; blank means "use the class's value, or else the server config". |
 
 The importer is forgiving about how the file was saved:
@@ -646,6 +675,7 @@ The rest of the file still imports. The first 15 reasons appear in chat, and all
 | `Market file … could not be read` or `Catalog file … could not be read` | The file isn't valid JSON, so the whole file is skipped and lower files' entries stay. The message gives the line and column of the mistake. |
 | `Catalog file … in config/variable_economy/catalog: file names may use only …` | Rename the file in lowercase, without spaces. |
 | `Market admin edit not applied: …` | A saved in-game edit no longer fits, for example because a catalog file changed. Check `/market admin info <item>`. |
+| `Pricing <item> with <provider> failed: …; the trade was refused` | The item's pricing provider gave no usable price. Players get "The market can't price that item right now". Check the item's `pricing` with `/market admin info`. |
 | `Market item …: a round trip may make a profit` | The item's impacts, markup and fee allow a profit from buying then selling back, or selling then buying back; see [Supply and demand](#supply-and-demand). |
 | `Market file … entry N: … is a coin, and coins can never be listed` | Coins can't be sold to the market; remove the entry. |
 | A player sees "The market is only available at a Market Terminal" | `access_mode` is `BLOCK_ONLY`. |

@@ -8,6 +8,10 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import variableeconomy.core.api.CoreApi;
 import variableeconomy.market.MarketSettings;
+import variableeconomy.market.pricing.PricingProvider;
+import variableeconomy.market.pricing.PricingSpec;
+import variableeconomy.market.pricing.ProviderParam;
+import variableeconomy.market.pricing.Providers;
 import variableeconomy.market.stock.Overflow;
 import variableeconomy.market.stock.StockPolicy;
 import variableeconomy.market.stock.StockRules;
@@ -29,10 +33,14 @@ import java.util.OptionalLong;
  * @param overrides    per-item replacements for the server config's supply-and-demand settings
  * @param stock        the stock policy and its settings
  * @param itemClass    the item class whose values filled the fields no catalog layer set, if any
+ * @param pricing      the pricing provider and its settings ({@code dynamic: false} prices with {@code fixed} anyway)
+ * @param minPrice     the least one unit may pay or cost, in bits; empty for no limit
+ * @param maxPrice     the most one unit may pay or cost, in bits; empty for no limit
  */
 public record CatalogEntry(Item item, ResourceLocation itemId, int basePrice, double markup, boolean canSell,
                            boolean canBuy, double sellFee, boolean dynamic, Optional<Double> minBuyMarkup,
-                           Overrides overrides, StockRules stock, Optional<ResourceLocation> itemClass) {
+                           Overrides overrides, StockRules stock, Optional<ResourceLocation> itemClass,
+                           PricingSpec pricing, Optional<Double> minPrice, Optional<Double> maxPrice) {
 
     /** The built-in markup, also the server config's default. */
     public static final double DEFAULT_MARKUP = 0.5;
@@ -53,6 +61,21 @@ public record CatalogEntry(Item item, ResourceLocation itemId, int basePrice, do
                         Optional<Double> minBuyMarkup, Overrides overrides, Optional<ResourceLocation> itemClass) {
         this(item, itemId, basePrice, markup, canSell, canBuy, sellFee, dynamic, minBuyMarkup, overrides,
                 defaultStock(unlimitedStock ? StockPolicy.UNLIMITED : StockPolicy.FINITE, startStock), itemClass);
+    }
+
+    /** An entry priced by the server config's provider, with no price limits. */
+    public CatalogEntry(Item item, ResourceLocation itemId, int basePrice, double markup, boolean canSell, boolean canBuy,
+                        double sellFee, boolean dynamic, Optional<Double> minBuyMarkup, Overrides overrides, StockRules stock,
+                        Optional<ResourceLocation> itemClass) {
+        this(item, itemId, basePrice, markup, canSell, canBuy, sellFee, dynamic, minBuyMarkup, overrides, stock, itemClass,
+                defaultPricing(), Optional.empty(), Optional.empty());
+    }
+
+    /** The server config's pricing provider, with no settings; {@code price_factor} if the config names none that exists. */
+    public static PricingSpec defaultPricing() {
+        ResourceLocation id = Providers.parseId(MarketSettings.pricingProvider()).filter(p -> Providers.get(p).isPresent())
+                .orElse(Providers.PRICE_FACTOR.id());
+        return new PricingSpec(id, new JsonObject());
     }
 
     /** Stock settings with this policy and start stock, and the server config's other values. */
@@ -80,13 +103,19 @@ public record CatalogEntry(Item item, ResourceLocation itemId, int basePrice, do
     /** A copy with different stock settings. */
     public CatalogEntry withStock(StockRules rules) {
         return new CatalogEntry(item, itemId, basePrice, markup, canSell, canBuy, sellFee, dynamic, minBuyMarkup, overrides,
-                rules, itemClass);
+                rules, itemClass, pricing, minPrice, maxPrice);
+    }
+
+    /** A copy priced by another provider, with these price limits. */
+    public CatalogEntry withPricingProvider(PricingSpec spec, Optional<Double> min, Optional<Double> max) {
+        return new CatalogEntry(item, itemId, basePrice, markup, canSell, canBuy, sellFee, dynamic, minBuyMarkup, overrides,
+                stock, itemClass, spec, min, max);
     }
 
     /** A copy with different supply/demand settings. */
     public CatalogEntry withPricing(double sellFee, boolean dynamic, Optional<Double> minBuyMarkup, Overrides overrides) {
         return new CatalogEntry(item, itemId, basePrice, markup, canSell, canBuy, sellFee, dynamic, minBuyMarkup, overrides,
-                stock, itemClass);
+                stock, itemClass, pricing, minPrice, maxPrice);
     }
 
     /**
@@ -131,6 +160,16 @@ public record CatalogEntry(Item item, ResourceLocation itemId, int basePrice, do
         if (stockProblem.isPresent()) {
             return DataResult.error(stockProblem::get);
         }
+        DataResult<PricingSpec> pricing = values.containsKey("pricing") ? pricing((JsonObject) values.get("pricing"))
+                : DataResult.success(defaultPricing());
+        if (pricing.error().isPresent()) {
+            return DataResult.error(pricing.error().get().messageSupplier());
+        }
+        Optional<Double> minPrice = Optional.ofNullable((Double) values.get("min_price"));
+        Optional<Double> maxPrice = Optional.ofNullable((Double) values.get("max_price"));
+        if (minPrice.isPresent() && maxPrice.isPresent() && minPrice.get() > maxPrice.get()) {
+            return DataResult.error(() -> "min_price (" + minPrice.get() + ") must be no more than max_price (" + maxPrice.get() + ")");
+        }
 
         return DataResult.success(new CatalogEntry(item, itemId, (Integer) values.get("base_price"), markup,
                 (Boolean) values.getOrDefault("can_sell", MarketSettings.canSell()),
@@ -141,7 +180,37 @@ public record CatalogEntry(Item item, ResourceLocation itemId, int basePrice, do
                 new Overrides(Optional.ofNullable((Double) values.get("sell_impact")), Optional.ofNullable((Double) values.get("buy_impact")),
                         Optional.ofNullable((Double) values.get("recovery")), Optional.ofNullable((Double) values.get("floor")),
                         Optional.ofNullable((Double) values.get("ceiling"))),
-                stock, itemClass));
+                stock, itemClass, pricing.result().orElseThrow(), minPrice, maxPrice));
+    }
+
+    /** A {@code pricing} object checked against its provider: a known provider, and only its settings, in range. */
+    static DataResult<PricingSpec> pricing(JsonObject json) {
+        String name = json.get("provider").getAsString();
+        Optional<PricingProvider> provider = Providers.parseId(name).flatMap(Providers::get);
+        if (provider.isEmpty()) {
+            return DataResult.error(() -> "pricing names an unknown provider \"" + name + "\" (known: "
+                    + String.join(", ", Providers.all().keySet().stream().map(Providers::shortName).toList()) + ")");
+        }
+        JsonObject params = new JsonObject();
+        for (Map.Entry<String, JsonElement> field : json.entrySet()) {
+            if (field.getKey().equals("provider")) {
+                continue;
+            }
+            Optional<ProviderParam> param = provider.get().params().stream().filter(p -> p.name().equals(field.getKey())).findFirst();
+            if (param.isEmpty()) {
+                String takes = provider.get().params().stream().map(ProviderParam::name).reduce((a, b) -> a + ", " + b).orElse("none");
+                return DataResult.error(() -> "pricing: " + Providers.shortName(provider.get().id()) + " has no setting \""
+                        + field.getKey() + "\" (it takes: " + takes + ")");
+            }
+            JsonElement value = field.getValue();
+            if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()
+                    || !(value.getAsDouble() >= param.get().min() && value.getAsDouble() <= param.get().max())) {
+                return DataResult.error(() -> "pricing: " + param.get().name() + " must be a number from "
+                        + Fields.plain(param.get().min()) + " to " + Fields.plain(param.get().max()) + ", got " + value);
+            }
+            params.add(field.getKey(), value.deepCopy());
+        }
+        return DataResult.success(new PricingSpec(provider.get().id(), params));
     }
 
     /**

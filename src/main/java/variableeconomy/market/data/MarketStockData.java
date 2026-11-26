@@ -1,6 +1,7 @@
 package variableeconomy.market.data;
 
 import variableeconomy.market.catalog.CatalogEntry;
+import variableeconomy.market.pricing.ProviderState;
 import variableeconomy.market.service.PriceModel;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -15,15 +16,16 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * The market's shared state, saved with the overworld: stock per item, and each item's supply/demand factor with
- * the overworld game tick it was last written. Kept apart from the catalog so editing prices never touches it.
+ * The market's shared state, saved with the overworld: stock per item, and each item's pricing state (its provider's
+ * numbers, such as the supply/demand factor) with the overworld game tick it was last written. Kept apart from the catalog so editing prices never touches it.
  * It also counts the money and units that have gone through the market (see {@link Totals}).
  * Items dropped from the catalog keep their state in case they are listed again.
  * Only {@code MarketService} and admin commands should change it.
  */
 public final class MarketStockData extends SavedData {
     public static final String ID = "variable_economy_market";
-    private static final int FORMAT_VERSION = 4;
+    /** 5 keeps each item's pricing provider state instead of a price factor; format 4's factors load as price_factor states. */
+    private static final int FORMAT_VERSION = 5;
     private static final SavedData.Factory<MarketStockData> FACTORY =
             new SavedData.Factory<>(MarketStockData::new, MarketStockData::fromTag, null);
     /** Most points kept per item. At one point per recovery interval that is about an hour at the default. */
@@ -33,8 +35,17 @@ public final class MarketStockData extends SavedData {
     public record Factor(double value, long lastTick) {
     }
 
+    /**
+     * An item's pricing state as last written: which provider it belongs to, its numbers, and the game tick. Absent
+     * means the provider's rest state.
+     */
+    public record StoredPrice(ResourceLocation provider, ProviderState state, long tick) {
+    }
+
+    private static final ResourceLocation PRICE_FACTOR = ResourceLocation.fromNamespaceAndPath("variable_economy_market", "price_factor");
+
     private final Map<ResourceLocation, Long> stock = new HashMap<>();
-    private final Map<ResourceLocation, Factor> factors = new HashMap<>();
+    private final Map<ResourceLocation, StoredPrice> prices = new HashMap<>();
     private final Map<ResourceLocation, History> history = new HashMap<>();
     private Totals totals = Totals.ZERO;
     private final Map<ResourceLocation, Totals> itemTotals = new HashMap<>();
@@ -110,25 +121,53 @@ public final class MarketStockData extends SavedData {
         return Collections.unmodifiableMap(stock);
     }
 
-    /** The item's stored factor with recovery applied up to {@code now}. Read only: nothing is written. */
-    public double factor(ResourceLocation item, long now, double recovery, int intervalTicks) {
-        Factor stored = factors.get(item);
-        return stored == null ? 1.0 : PriceModel.recovered(stored.value(), stored.lastTick(), now, recovery, intervalTicks);
+    /** The item's pricing state as last written, if any. */
+    public java.util.Optional<StoredPrice> price(ResourceLocation item) {
+        return java.util.Optional.ofNullable(prices.get(item));
     }
 
-    /** Stores a factor as of {@code now}. 1.0 is stored as "no entry". */
-    public void setFactor(ResourceLocation item, double value, long now) {
-        if (value == 1.0) {
-            factors.remove(item);
+    /** Stores an item's pricing state; null means "at rest" and removes it. */
+    public void setPrice(ResourceLocation item, StoredPrice price) {
+        if (price == null) {
+            prices.remove(item);
         } else {
-            factors.put(item, new Factor(value, now));
+            prices.put(item, price);
         }
         setDirty();
     }
 
-    /** Puts an item back at 1.0. Returns whether it had moved. */
+    /** Every stored pricing state. */
+    public Map<ResourceLocation, StoredPrice> pricesView() {
+        return Collections.unmodifiableMap(prices);
+    }
+
+    /** Replaces every stored pricing state, e.g. from a backup. */
+    public void replacePrices(Map<ResourceLocation, StoredPrice> restored) {
+        prices.clear();
+        prices.putAll(restored);
+        setDirty();
+    }
+
+    /**
+     * The item's price factor (its {@code price_factor} state) with recovery applied up to {@code now}; 1.0 when it has
+     * none. Read only: nothing is written.
+     */
+    public double factor(ResourceLocation item, long now, double recovery, int intervalTicks) {
+        StoredPrice stored = prices.get(item);
+        if (stored == null || !stored.provider().equals(PRICE_FACTOR)) {
+            return 1.0;
+        }
+        return PriceModel.recovered(stored.state().get("s", 1.0), stored.tick(), now, recovery, intervalTicks);
+    }
+
+    /** Stores a price factor (a {@code price_factor} state) as of {@code now}. 1.0 is stored as "no entry". */
+    public void setFactor(ResourceLocation item, double value, long now) {
+        setPrice(item, value == 1.0 ? null : new StoredPrice(PRICE_FACTOR, ProviderState.of("s", value), now));
+    }
+
+    /** Puts an item's price back to rest. Returns whether it had moved. */
     public boolean resetFactor(ResourceLocation item) {
-        boolean had = factors.remove(item) != null;
+        boolean had = prices.remove(item) != null;
         if (had) {
             setDirty();
         }
@@ -141,7 +180,7 @@ public final class MarketStockData extends SavedData {
      */
     public boolean forget(ResourceLocation item) {
         boolean had = stock.remove(item) != null;
-        had |= factors.remove(item) != null;
+        had |= prices.remove(item) != null;
         had |= history.remove(item) != null;
         had |= itemTotals.remove(item) != null;
         if (had) {
@@ -162,22 +201,22 @@ public final class MarketStockData extends SavedData {
         setDirty();
     }
 
-    /** Replaces every price factor with {@code restored}, e.g. from a backup. Factors of exactly 1.0 aren't stored. */
+    /** Replaces every pricing state with these price factors, e.g. from an older backup. Factors of exactly 1.0 aren't stored. */
     public void replaceFactors(Map<ResourceLocation, Factor> restored) {
-        factors.clear();
+        prices.clear();
         restored.forEach((id, factor) -> {
             if (factor.value() != 1.0) {
-                factors.put(id, factor);
+                prices.put(id, new StoredPrice(PRICE_FACTOR, ProviderState.of("s", factor.value()), factor.lastTick()));
             }
         });
         setDirty();
     }
 
-    /** Puts every item back at 1.0. Returns how many had moved. */
+    /** Puts every item's price back to rest. Returns how many had moved. */
     public int resetAllFactors() {
-        int count = factors.size();
+        int count = prices.size();
         if (count > 0) {
-            factors.clear();
+            prices.clear();
             setDirty();
         }
         return count;
@@ -252,8 +291,15 @@ public final class MarketStockData extends SavedData {
         return Collections.unmodifiableMap(itemTotals);
     }
 
+    /** The {@code price_factor} states as factors. */
     public Map<ResourceLocation, Factor> factorsView() {
-        return Collections.unmodifiableMap(factors);
+        Map<ResourceLocation, Factor> view = new HashMap<>();
+        prices.forEach((id, price) -> {
+            if (price.provider().equals(PRICE_FACTOR)) {
+                view.put(id, new Factor(price.state().get("s", 1.0), price.tick()));
+            }
+        });
+        return Collections.unmodifiableMap(view);
     }
 
     /**
@@ -278,15 +324,34 @@ public final class MarketStockData extends SavedData {
                 data.stock.put(id, Math.max(0, stockTag.getLong(key)));
             }
         }
-        // Absent in version 1 saves: every factor starts at 1.0.
+        // Formats 2 to 4: price factors, now price_factor states. Absent in version 1 saves: every factor starts at 1.0.
         CompoundTag factorTag = tag.getCompound("factors");
         for (String key : factorTag.getAllKeys()) {
             ResourceLocation id = ResourceLocation.tryParse(key);
             CompoundTag entry = factorTag.getCompound(key);
             double value = entry.getDouble("s");
             if (id != null && value > 0 && Double.isFinite(value)) {
-                data.factors.put(id, new Factor(value, entry.getLong("t")));
+                data.prices.put(id, new StoredPrice(PRICE_FACTOR, ProviderState.of("s", value), entry.getLong("t")));
             }
+        }
+        // Format 5: each item's provider state.
+        CompoundTag priceTag = tag.getCompound("prices");
+        for (String key : priceTag.getAllKeys()) {
+            ResourceLocation id = ResourceLocation.tryParse(key);
+            CompoundTag entry = priceTag.getCompound(key);
+            ResourceLocation provider = ResourceLocation.tryParse(entry.getString("p"));
+            if (id == null || provider == null) {
+                continue;
+            }
+            CompoundTag valueTag = entry.getCompound("v");
+            Map<String, Double> values = new HashMap<>();
+            for (String name : valueTag.getAllKeys()) {
+                double value = valueTag.getDouble(name);
+                if (Double.isFinite(value)) {
+                    values.put(name, value);
+                }
+            }
+            data.prices.put(id, new StoredPrice(provider, new ProviderState(values), entry.getLong("t")));
         }
         // Absent from saves made before price history was added.
         CompoundTag historyTag = tag.getCompound("history");
@@ -322,16 +387,19 @@ public final class MarketStockData extends SavedData {
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         CompoundTag stockTag = new CompoundTag();
         stock.forEach((id, amount) -> stockTag.putLong(id.toString(), amount));
-        CompoundTag factorTag = new CompoundTag();
-        factors.forEach((id, factor) -> {
+        CompoundTag priceTag = new CompoundTag();
+        prices.forEach((id, price) -> {
             CompoundTag entry = new CompoundTag();
-            entry.putDouble("s", factor.value());
-            entry.putLong("t", factor.lastTick());
-            factorTag.put(id.toString(), entry);
+            entry.putString("p", price.provider().toString());
+            entry.putLong("t", price.tick());
+            CompoundTag valueTag = new CompoundTag();
+            price.state().values().forEach(valueTag::putDouble);
+            entry.put("v", valueTag);
+            priceTag.put(id.toString(), entry);
         });
         tag.putInt("version", FORMAT_VERSION);
         tag.put("stock", stockTag);
-        tag.put("factors", factorTag);
+        tag.put("prices", priceTag);
         CompoundTag historyTag = new CompoundTag();
         history.forEach((id, points) -> {
             CompoundTag entry = new CompoundTag();

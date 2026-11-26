@@ -19,11 +19,12 @@ public final class OrderMath {
 
     /**
      * "Max": the most one order can buy. Bounded by the order limit, the market's stock (empty means unlimited), the
-     * room in the inventory, and the balance. The balance is checked against the order's true total, since every unit
-     * bought can raise the price; totals only grow with quantity, so a binary search finds the largest that fits.
+     * room in the inventory, the quantities the server quoted, and the balance. The balance is checked against the
+     * server's total for each quantity ({@code buyTotals[i]} for {@code i + 1} units), since every unit bought can raise
+     * the price; totals only grow with quantity, so a binary search finds the largest that fits.
      */
-    public static int maxBuy(PriceModel.Inputs in, double factor, long balance, OptionalLong stock, long room, int maxQuantity) {
-        long upper = Math.min(maxQuantity, room);
+    public static int maxBuy(long[] buyTotals, long balance, OptionalLong stock, long room, int maxQuantity) {
+        long upper = Math.min(Math.min(maxQuantity, room), buyTotals.length);
         if (stock.isPresent()) {
             upper = Math.min(upper, stock.getAsLong());
         }
@@ -31,19 +32,13 @@ public final class OrderMath {
         int high = (int) Math.max(0, upper);
         while (low < high) {
             int mid = low + (high - low + 1) / 2;
-            if (affordable(in, factor, mid, balance)) {
+            if (buyTotals[mid - 1] <= balance) {
                 low = mid;
             } else {
                 high = mid - 1;
             }
         }
         return low;
-    }
-
-    /** Whether the balance covers {@code qty}, and the total could be counted. */
-    public static boolean affordable(PriceModel.Inputs in, double factor, int qty, long balance) {
-        PriceModel.Order order = PriceModel.buy(in, factor, qty);
-        return !order.overflow() && order.total() <= balance;
     }
 
     /** An order's average price per unit, to two decimals. */

@@ -1,6 +1,7 @@
 package variableeconomy.market.service;
 
 import variableeconomy.market.pricing.PricingEngine;
+import variableeconomy.market.pricing.PricingException;
 import variableeconomy.market.MarketSettings;
 import variableeconomy.market.MarketModule;
 import variableeconomy.market.catalog.CatalogEntry;
@@ -61,6 +62,8 @@ public final class MarketService {
         NO_ACCOUNT,
         /** Quantity was zero or negative. */
         INVALID_QUANTITY,
+        /** The item's price couldn't be worked out (its pricing provider failed); nothing changed. */
+        PRICING_FAILED,
         /** The world's bank can't be reached. The mod's own bank is always reachable, so this isn't returned today. */
         BANK_UNAVAILABLE
     }
@@ -118,30 +121,48 @@ public final class MarketService {
     /**
      * An item's current market terms.
      *
-     * @param factor    the supply/demand factor right now, recovery applied
+     * @param factor    how its price stands against normal right now, 1.0 being normal (for {@code price_factor}, the
+     *                  supply/demand factor)
      * @param sellPrice what the market pays for the next unit
      * @param buyPrice  what the market charges for the next unit
-     * @param stock     what the market can sell; empty means unlimited
+     * @param stock     what players can buy; empty means unlimited
+     * @param pays      what the market pays for the next unit, exact
+     * @param charges   what the market charges for the next unit, exact
      */
-    public record Quote(CatalogEntry entry, PriceModel.Inputs inputs, double factor, long sellPrice, long buyPrice,
-                        OptionalLong stock) {
+    public record Quote(CatalogEntry entry, PricingEngine.Priced priced, double factor, long sellPrice, long buyPrice,
+                        OptionalLong stock, java.math.BigDecimal pays, java.math.BigDecimal charges) {
+        /** The item's supply-and-demand settings. */
+        public PriceModel.Inputs inputs() {
+            return priced.context().inputs();
+        }
     }
 
+    /** An item's terms now; empty if it isn't listed, or if its price can't be worked out (logged). */
     public static Optional<Quote> quote(MinecraftServer server, Item item) {
         MarketStockData market = MarketStockData.get(server);
         long now = MarketStockData.now(server);
-        return MarketCatalog.INSTANCE.get(item).map(entry -> {
-            PriceModel.Inputs inputs = PricingEngine.inputs(entry);
-            double factor = currentFactor(entry, inputs, market, now);
-            return new Quote(entry, inputs, factor, PricingEngine.unitSellPrice(inputs, factor),
-                    PricingEngine.unitBuyPrice(inputs, factor), availableStock(entry, market));
+        return MarketCatalog.INSTANCE.get(item).flatMap(entry -> {
+            try {
+                PricingEngine.Priced priced = PricingEngine.at(market, entry, now);
+                java.math.BigDecimal pays = PricingEngine.unitPays(priced);
+                java.math.BigDecimal charges = PricingEngine.unitCharges(priced);
+                return Optional.of(new Quote(entry, priced, PricingEngine.index(priced),
+                        pays.setScale(0, java.math.RoundingMode.FLOOR).longValueExact(),
+                        charges.setScale(0, java.math.RoundingMode.CEILING).longValueExact(),
+                        availableStock(entry, market), pays, charges));
+            } catch (variableeconomy.market.pricing.PricingException | ArithmeticException e) {
+                return Optional.empty();
+            }
         });
     }
 
-    /** The factor an item trades at right now: stored value, recovered to {@code now}, with the model's limits. */
+    /**
+     * The supply/demand factor an item trades at right now under {@code price_factor}: stored value, recovered to
+     * {@code now}, with the model's limits. 1.0 for an item another provider prices.
+     */
     public static double currentFactor(CatalogEntry entry, PriceModel.Inputs inputs, MarketStockData market, long now) {
         double stored = market.factor(entry.itemId(), now, inputs.recovery(), MarketSettings.intervalTicks());
-        return PricingEngine.effectiveFactor(inputs, stored);
+        return PriceModel.effectiveFactor(inputs, stored);
     }
 
     /**
@@ -198,10 +219,15 @@ public final class MarketService {
 
         MarketStockData market = MarketStockData.get(player.server);
         long now = MarketStockData.now(player.server);
-        PriceModel.Inputs inputs = PricingEngine.inputs(entry);
-        double factor = currentFactor(entry, inputs, market, now);
-        long unitPrice = PricingEngine.unitSellPrice(inputs, factor);
-        PriceModel.Order order = PricingEngine.sell(inputs, factor, qty);
+        PricingEngine.Priced priced;
+        PricingEngine.Order order;
+        try {
+            priced = PricingEngine.at(market, entry, now);
+            order = PricingEngine.sell(priced, qty);
+        } catch (PricingException e) {
+            return TradeResult.fail(Result.PRICING_FAILED);
+        }
+        long unitPrice = order.firstUnit();
         long stock = market.getStock(entry.itemId());
         Result stockCheck = StockLedger.checkSale(entry, stock, qty);
         if (!fitsBank(order) || stockCheck == Result.TOO_LARGE) {
@@ -225,7 +251,7 @@ public final class MarketService {
         // Nothing has changed yet. Everything below always succeeds: the account takes the payment (checked above).
         PlayerItems.remove(player, entry::matches, qty);
         StockLedger.applySale(entry, market, qty);
-        updateFactor(entry, market, factor, order, now);
+        commitPrice(market, priced, order);
         market.recordTrade(entry.itemId(), false, qty, order.total());
         TradeHistory.get(player.server).record(player.getUUID(),
                 new TradeHistory.Trade(System.currentTimeMillis(), entry.itemId(), false, qty, order.total()));
@@ -292,10 +318,15 @@ public final class MarketService {
             qty = (int) available.getAsLong();
         }
         long now = MarketStockData.now(player.server);
-        PriceModel.Inputs inputs = PricingEngine.inputs(entry);
-        double factor = currentFactor(entry, inputs, market, now);
-        long unitPrice = PricingEngine.unitBuyPrice(inputs, factor);
-        PriceModel.Order order = PricingEngine.buy(inputs, factor, qty);
+        PricingEngine.Priced priced;
+        PricingEngine.Order order;
+        try {
+            priced = PricingEngine.at(market, entry, now);
+            order = PricingEngine.buy(priced, qty);
+        } catch (PricingException e) {
+            return TradeResult.fail(Result.PRICING_FAILED);
+        }
+        long unitPrice = order.firstUnit();
         if (!fitsBank(order)) {
             return new TradeResult(Result.TOO_LARGE, 0, unitPrice, 0);
         }
@@ -323,7 +354,7 @@ public final class MarketService {
 
         // Money has been taken. Everything below always succeeds: stock and space were checked above.
         StockLedger.applyPurchase(entry, market, qty);
-        updateFactor(entry, market, factor, order, now);
+        commitPrice(market, priced, order);
         market.recordTrade(entry.itemId(), true, qty, order.total());
         TradeHistory.get(player.server).record(player.getUUID(),
                 new TradeHistory.Trade(System.currentTimeMillis(), entry.itemId(), true, qty, order.total()));
@@ -363,18 +394,23 @@ public final class MarketService {
         };
     }
 
-    /** Writes the factor an order left behind. Unchanged factors aren't rewritten, so their recovery isn't reset. */
-    private static void updateFactor(CatalogEntry entry, MarketStockData market, double before, PriceModel.Order order,
-                                     long now) {
-        if (entry.dynamic() && order.factorAfter() != before) {
-            market.setFactor(entry.itemId(), order.factorAfter(), now);
-            market.recordHistory(entry.itemId(), order.factorAfter(), now, MarketSettings.intervalTicks());
+    /** Saves the pricing state an order left behind, and adds the new price to the item's history. Can't fail. */
+    private static void commitPrice(MarketStockData market, PricingEngine.Priced priced, PricingEngine.Order order) {
+        if (priced.entry().dynamic() && PricingEngine.commit(market, priced, order)) {
+            double index;
+            try {
+                index = PricingEngine.index(new PricingEngine.Priced(priced.entry(), priced.provider(), priced.context(),
+                        order.after(), order.after(), priced.now()));
+            } catch (PricingException e) {
+                return; // Already logged; the history simply skips this point.
+            }
+            market.recordHistory(priced.entry().itemId(), index, priced.now(), MarketSettings.intervalTicks());
         }
     }
 
     /**
-     * Adds the current factor of every dynamic listed item to its price history. Called at each recovery step, so the
-     * history shows recovery as well as trades.
+     * Adds how every dynamic listed item's price stands against normal to its price history. Called at each recovery
+     * step, so the history shows recovery as well as trades.
      */
     public static void sampleHistory(MinecraftServer server) {
         MarketStockData market = MarketStockData.get(server);
@@ -382,23 +418,32 @@ public final class MarketService {
         int interval = MarketSettings.intervalTicks();
         for (CatalogEntry entry : MarketCatalog.INSTANCE.entries()) {
             if (entry.dynamic()) {
-                market.recordHistory(entry.itemId(), currentFactor(entry, PricingEngine.inputs(entry), market, now), now, interval);
+                try {
+                    market.recordHistory(entry.itemId(), PricingEngine.index(PricingEngine.at(market, entry, now)), now, interval);
+                } catch (PricingException e) {
+                    // Logged by the engine.
+                }
             }
         }
     }
 
     /**
-     * Forgets stored factors of listed items that have fully recovered to 1.0, which is how an untouched item is
-     * stored anyway. Prices don't change; recovery steps just stop resending those items. Called after each step.
+     * Forgets stored pricing states of listed items that have fully recovered to rest, which is how an untouched item
+     * is stored anyway. Prices don't change; recovery steps just stop resending those items. Called after each step.
      */
     public static void pruneRecovered(MinecraftServer server) {
         MarketStockData market = MarketStockData.get(server);
         long now = MarketStockData.now(server);
-        int interval = MarketSettings.intervalTicks();
-        for (ResourceLocation id : List.copyOf(market.factorsView().keySet())) {
+        for (ResourceLocation id : List.copyOf(market.pricesView().keySet())) {
             BuiltInRegistries.ITEM.getOptional(id).flatMap(MarketCatalog.INSTANCE::get).ifPresent(entry -> {
-                if (market.factor(id, now, PricingEngine.inputs(entry).recovery(), interval) == 1.0) {
-                    market.setFactor(id, 1.0, now);
+                try {
+                    PricingEngine.Priced priced = PricingEngine.at(market, entry, now);
+                    if (market.price(id).map(p -> p.provider().equals(priced.provider().id())).orElse(false)
+                            && priced.stored().equals(priced.provider().rest(priced.context()))) {
+                        market.setPrice(id, null);
+                    }
+                } catch (PricingException e) {
+                    // Logged by the engine; the state stays.
                 }
             });
         }
@@ -425,7 +470,7 @@ public final class MarketService {
     }
 
     /** Whether an order total could be counted: it didn't overflow a {@code long}. */
-    private static boolean fitsBank(PriceModel.Order order) {
+    private static boolean fitsBank(PricingEngine.Order order) {
         return !order.overflow();
     }
 

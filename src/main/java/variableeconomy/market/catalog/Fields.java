@@ -37,7 +37,9 @@ public final class Fields {
         /** An item class name. */
         CLASS,
         /** One of a fixed set of names. */
-        CHOICE
+        CHOICE,
+        /** A JSON object: {@code pricing}, a provider and its settings. */
+        OBJECT
     }
 
     /** Where a field's value comes from when no layer sets it. */
@@ -92,6 +94,9 @@ public final class Fields {
                     DefaultFrom.SERVER_CONFIG, true),
             whole("target_stock", 0, DefaultFrom.NONE),
             whole("restock", 0, DefaultFrom.BUILT_IN),
+            new Field("pricing", Kind.OBJECT, 0, 0, List.of(), DefaultFrom.SERVER_CONFIG, true),
+            decimal("min_price", 0, 1e15, DefaultFrom.NONE),
+            decimal("max_price", 0, 1e15, DefaultFrom.NONE),
             bool("dynamic"),
             decimal("min_buy_markup", 0, 1000, DefaultFrom.DERIVED),
             decimal("sell_impact", 0, 0.5, DefaultFrom.SERVER_CONFIG),
@@ -160,6 +165,19 @@ public final class Fields {
      */
     public static DataResult<Object> read(Field field, JsonElement value) {
         String name = field.name();
+        if (field.kind() == Kind.OBJECT) {
+            if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+                // A provider on its own may be written as just its name.
+                JsonObject object = new JsonObject();
+                object.add("provider", value);
+                return DataResult.success(object);
+            }
+            if (!(value instanceof JsonObject object) || !(object.get("provider") instanceof JsonElement provider)
+                    || !provider.isJsonPrimitive() || !provider.getAsJsonPrimitive().isString()) {
+                return DataResult.error(() -> name + " must be an object naming a \"provider\", got " + value);
+            }
+            return DataResult.success(object.deepCopy());
+        }
         if (!value.isJsonPrimitive()) {
             return DataResult.error(() -> name + " must be a single value, got " + value);
         }
@@ -210,8 +228,9 @@ public final class Fields {
     }
 
     /** A value as JSON. */
-    public static JsonPrimitive json(Object value) {
+    public static JsonElement json(Object value) {
         return switch (value) {
+            case JsonElement element -> element.deepCopy();
             case Boolean b -> new JsonPrimitive(b);
             case Number n -> new JsonPrimitive(n);
             default -> new JsonPrimitive(value.toString());
@@ -241,6 +260,11 @@ public final class Fields {
             case "recovery" -> new JsonPrimitive(MarketSettings.recovery());
             case "floor" -> new JsonPrimitive(MarketSettings.floor());
             case "ceiling" -> new JsonPrimitive(MarketSettings.ceiling());
+            case "pricing" -> {
+                JsonObject object = new JsonObject();
+                object.addProperty("provider", MarketSettings.pricingProvider());
+                yield object;
+            }
             default -> null;
         });
     }

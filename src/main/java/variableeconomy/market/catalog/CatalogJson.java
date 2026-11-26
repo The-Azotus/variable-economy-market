@@ -47,6 +47,9 @@ public final class CatalogJson {
             case "overflow" -> entry.stock().overflow().id();
             case "target_stock" -> entry.stock().targetStock().isPresent() ? entry.stock().targetStock().getAsLong() : null;
             case "restock" -> entry.stock().restock();
+            case "pricing" -> entry.pricing().toJson();
+            case "min_price" -> entry.minPrice().orElse(null);
+            case "max_price" -> entry.maxPrice().orElse(null);
             case "dynamic" -> entry.dynamic();
             case "min_buy_markup" -> entry.minBuyMarkup().orElse(null);
             case "sell_impact" -> o.sellImpact().orElse(null);

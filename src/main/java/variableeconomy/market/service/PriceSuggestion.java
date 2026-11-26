@@ -518,10 +518,10 @@ public final class PriceSuggestion {
         market.forEach((item, entry) -> {
             PriceModel.Inputs in = PricingEngine.inputs(entry);
             if (entry.canBuy()) {
-                buy.put(item, PricingEngine.exactUnitBuyPrice(in, 1.0));
+                buy.put(item, PriceModel.exactUnitBuyPrice(in, 1.0));
             }
             if (entry.canSell()) {
-                value.put(item, PricingEngine.exactUnitSellPrice(in, 1.0));
+                value.put(item, PriceModel.exactUnitSellPrice(in, 1.0));
             }
         });
         // The recipes each value was reached through, as they were when it was set: a value never rests on itself.
@@ -636,7 +636,7 @@ public final class PriceSuggestion {
 
     public static List<CraftProfit> craftProfits(List<Path> paths, Map<Item, CatalogEntry> catalog) {
         return craftProfits(paths, catalog, output -> output.canSell()
-                ? Optional.of(PricingEngine.exactUnitSellPrice(PricingEngine.inputs(output), 1.0)) : Optional.empty());
+                ? Optional.of(PriceModel.exactUnitSellPrice(PricingEngine.inputs(output), 1.0)) : Optional.empty());
     }
 
     /**
@@ -662,7 +662,7 @@ public final class PriceSuggestion {
                 for (Item option : slot.options()) {
                     CatalogEntry entry = catalog.get(option);
                     if (entry != null && entry.canBuy()) {
-                        BigDecimal buy = PricingEngine.exactUnitBuyPrice(PricingEngine.inputs(entry), 1.0);
+                        BigDecimal buy = PriceModel.exactUnitBuyPrice(PricingEngine.inputs(entry), 1.0);
                         if (cheapest == null || buy.compareTo(cheapest) < 0) {
                             cheapest = buy;
                             cheapestItem = option;
@@ -676,7 +676,7 @@ public final class PriceSuggestion {
                 Item remainder = remainder(cheapestItem);
                 CatalogEntry back = remainder == null ? null : catalog.get(remainder);
                 if (back != null && back.canSell()) {
-                    cheapest = cheapest.subtract(PricingEngine.exactUnitSellPrice(PricingEngine.inputs(back), 1.0));
+                    cheapest = cheapest.subtract(PriceModel.exactUnitSellPrice(PricingEngine.inputs(back), 1.0));
                 }
                 cost = cost.add(cheapest.multiply(BigDecimal.valueOf(slot.amount())));
             }
@@ -685,7 +685,7 @@ public final class PriceSuggestion {
             }
             CatalogEntry coal = catalog.get(Items.COAL);
             if (path.burnsFuel() && coal != null && coal.canBuy()) {
-                cost = cost.add(PricingEngine.exactUnitBuyPrice(PricingEngine.inputs(coal), 1.0).divide(BigDecimal.valueOf(ITEMS_PER_COAL), MATH));
+                cost = cost.add(PriceModel.exactUnitBuyPrice(PricingEngine.inputs(coal), 1.0).divide(BigDecimal.valueOf(ITEMS_PER_COAL), MATH));
             }
             BigDecimal sell = unitValue.get().multiply(BigDecimal.valueOf(path.count()));
             if (sell.compareTo(cost) > 0) {

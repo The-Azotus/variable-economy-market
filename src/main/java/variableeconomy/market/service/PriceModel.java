@@ -151,7 +151,16 @@ public final class PriceModel {
      * don't reset the clock and every item steps at the same moment.
      */
     public static double recovered(double s, long lastTick, long now, double recovery, int intervalTicks) {
-        long steps = Math.floorDiv(now, intervalTicks) - Math.floorDiv(lastTick, intervalTicks);
+        return recoveredSteps(s, steps(lastTick, now, intervalTicks), recovery);
+    }
+
+    /** The recovery steps between two ticks: the multiples of {@code intervalTicks} crossed. */
+    public static long steps(long lastTick, long now, int intervalTicks) {
+        return Math.floorDiv(now, intervalTicks) - Math.floorDiv(lastTick, intervalTicks);
+    }
+
+    /** The factor after {@code steps} recovery steps: {@code 1 + (s − 1) × (1 − recovery)^steps}. */
+    public static double recoveredSteps(double s, long steps, double recovery) {
         if (steps <= 0 || s == 1.0) {
             return s;
         }

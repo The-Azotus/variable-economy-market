@@ -33,14 +33,18 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 /**
- * Backups of the market's state: stock, price factors and admin catalog edits, as one JSON file each in
+ * Backups of the market's state: stock, pricing states (such as price factors) and admin catalog edits, as one JSON file each in
  * {@code <world>/variable_economy/backups/}. Catalog files aren't included (they're datapack files; imports keep
  * {@code .json.bak} copies), nor are price history and money counts. A backup is checked in full before anything is
  * restored, and restoring a part replaces exactly that part.
  */
 public final class MarketBackup {
-    /** 2 added item class edits and aliases to {@code edits}. Format 1 backups still restore. */
-    public static final int FORMAT = 2;
+    /**
+     * 2 added item class edits and aliases to {@code edits}; 3 keeps each item's pricing state ({@code prices}) instead
+     * of a price factor. Older backups still restore: their factors become {@code price_factor} states.
+     */
+    public static final int FORMAT = 3;
+    private static final ResourceLocation PRICE_FACTOR = ResourceLocation.fromNamespaceAndPath("variable_economy_market", "price_factor");
     /** Automatic backups (taken before a restore or prune) beyond this many are deleted, oldest first. */
     public static final int AUTOMATIC_KEPT = 20;
     private static final String AUTOMATIC = "_auto-";
@@ -72,7 +76,7 @@ public final class MarketBackup {
      *                   class edits there are now
      */
     public record Contents(String created, long gameTime, Map<ResourceLocation, Long> stock,
-                           Map<ResourceLocation, MarketStockData.Factor> factors, MarketOverrides.Snapshot edits,
+                           Map<ResourceLocation, MarketStockData.StoredPrice> prices, MarketOverrides.Snapshot edits,
                            boolean hasClasses) {
     }
 
@@ -141,14 +145,17 @@ public final class MarketBackup {
         JsonObject stock = new JsonObject();
         market.view().forEach((id, amount) -> stock.addProperty(id.toString(), amount));
         json.add("stock", stock);
-        JsonObject factors = new JsonObject();
-        market.factorsView().forEach((id, factor) -> {
+        JsonObject prices = new JsonObject();
+        market.pricesView().forEach((id, price) -> {
             JsonObject entry = new JsonObject();
-            entry.addProperty("s", factor.value());
-            entry.addProperty("t", factor.lastTick());
-            factors.add(id.toString(), entry);
+            entry.addProperty("provider", price.provider().toString());
+            entry.addProperty("t", price.tick());
+            JsonObject values = new JsonObject();
+            price.state().values().forEach(values::addProperty);
+            entry.add("values", values);
+            prices.add(id.toString(), entry);
         });
-        json.add("factors", factors);
+        json.add("prices", prices);
         JsonObject items = new JsonObject();
         edits.items().forEach((id, patch) -> items.add(id.toString(), patch.deepCopy()));
         JsonArray tags = new JsonArray();
@@ -196,7 +203,7 @@ public final class MarketBackup {
             return ParseResult.failed("The backup isn't a JSON object");
         }
         int format = json.has("format") && json.get("format").isJsonPrimitive() ? json.get("format").getAsInt() : -1;
-        if (format != 1 && format != FORMAT) {
+        if (format < 1 || format > FORMAT) {
             return ParseResult.failed("Unknown backup format " + json.get("format") + "; this version reads formats 1 to " + FORMAT);
         }
         Map<ResourceLocation, Long> stock = new LinkedHashMap<>();
@@ -209,7 +216,32 @@ public final class MarketBackup {
                 stock.put(id, amount);
             }
         }
-        Map<ResourceLocation, MarketStockData.Factor> factors = new LinkedHashMap<>();
+        Map<ResourceLocation, MarketStockData.StoredPrice> prices = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonElement> entry : object(json, "prices", problems).entrySet()) {
+            ResourceLocation id = id(entry.getKey(), "prices", problems);
+            ResourceLocation provider = entry.getValue() instanceof JsonObject price && price.get("provider") instanceof JsonElement p
+                    && p.isJsonPrimitive() ? ResourceLocation.tryParse(p.getAsString()) : null;
+            Long tick = entry.getValue() instanceof JsonObject price && price.has("t") ? wholeNumber(price.get("t")) : null;
+            JsonObject values = entry.getValue() instanceof JsonObject price && price.get("values") instanceof JsonObject v ? v : null;
+            Map<String, Double> numbers = new LinkedHashMap<>();
+            boolean valid = provider != null && tick != null && values != null;
+            if (valid) {
+                for (Map.Entry<String, JsonElement> value : values.entrySet()) {
+                    if (!value.getValue().isJsonPrimitive() || !value.getValue().getAsJsonPrimitive().isNumber()
+                            || !Double.isFinite(value.getValue().getAsDouble())) {
+                        valid = false;
+                    } else {
+                        numbers.put(value.getKey(), value.getValue().getAsDouble());
+                    }
+                }
+            }
+            if (!valid) {
+                problems.add("pricing state of " + entry.getKey() + " must have a \"provider\", \"t\" and number \"values\": " + entry.getValue());
+            } else if (id != null) {
+                prices.put(id, new MarketStockData.StoredPrice(provider, new variableeconomy.market.pricing.ProviderState(numbers), tick));
+            }
+        }
+        // Formats 1 and 2 kept price factors: they become price_factor states.
         for (Map.Entry<String, JsonElement> entry : object(json, "factors", problems).entrySet()) {
             ResourceLocation id = id(entry.getKey(), "factors", problems);
             if (!(entry.getValue() instanceof JsonObject factor) || !factor.has("s") || !factor.has("t")) {
@@ -220,8 +252,9 @@ public final class MarketBackup {
             Long tick = wholeNumber(factor.get("t"));
             if (!(value > 0) || !Double.isFinite(value) || tick == null) {
                 problems.add("price factor of " + entry.getKey() + " is invalid: " + factor);
-            } else if (id != null) {
-                factors.put(id, new MarketStockData.Factor(value, tick));
+            } else if (id != null && value != 1.0) {
+                prices.put(id, new MarketStockData.StoredPrice(PRICE_FACTOR,
+                        variableeconomy.market.pricing.ProviderState.of("s", value), tick));
             }
         }
         JsonObject edits = object(json, "edits", problems);
@@ -275,7 +308,7 @@ public final class MarketBackup {
         }
         String created = json.has("created") ? json.get("created").getAsString() : "unknown";
         long gameTime = json.has("game_time") ? json.get("game_time").getAsLong() : 0;
-        return new ParseResult(Optional.of(new Contents(created, gameTime, stock, factors,
+        return new ParseResult(Optional.of(new Contents(created, gameTime, stock, prices,
                 new MarketOverrides.Snapshot(items, tags, classes, aliases), format >= 2)), List.of());
     }
 
@@ -289,11 +322,11 @@ public final class MarketBackup {
             stock = changed(backup.stock(), market.view(), 0L);
         }
         if (part.includes(Part.PRICES)) {
-            Map<ResourceLocation, Double> before = new LinkedHashMap<>();
-            backup.factors().forEach((id, factor) -> before.put(id, factor.value()));
-            Map<ResourceLocation, Double> now = new LinkedHashMap<>();
-            market.factorsView().forEach((id, factor) -> now.put(id, factor.value()));
-            prices = changed(before, now, 1.0);
+            Map<ResourceLocation, Object> before = new LinkedHashMap<>();
+            backup.prices().forEach((id, price) -> before.put(id, List.of(price.provider(), price.state())));
+            Map<ResourceLocation, Object> now = new LinkedHashMap<>();
+            market.pricesView().forEach((id, price) -> now.put(id, List.of(price.provider(), price.state())));
+            prices = changed(before, now, null);
         }
         if (part.includes(Part.EDITS)) {
             itemEdits = changed(backup.edits().items(), edits.items(), null);
@@ -308,7 +341,7 @@ public final class MarketBackup {
             unknown.addAll(backup.stock().keySet());
         }
         if (part.includes(Part.PRICES)) {
-            unknown.addAll(backup.factors().keySet());
+            unknown.addAll(backup.prices().keySet());
         }
         if (part.includes(Part.EDITS)) {
             unknown.addAll(backup.edits().items().keySet());
@@ -326,9 +359,9 @@ public final class MarketBackup {
             market.replaceStock(backup.stock());
         }
         if (part.includes(Part.PRICES)) {
-            Map<ResourceLocation, MarketStockData.Factor> factors = new LinkedHashMap<>();
-            backup.factors().forEach((id, factor) -> factors.put(id, new MarketStockData.Factor(factor.value(), now)));
-            market.replaceFactors(factors);
+            Map<ResourceLocation, MarketStockData.StoredPrice> prices = new LinkedHashMap<>();
+            backup.prices().forEach((id, price) -> prices.put(id, new MarketStockData.StoredPrice(price.provider(), price.state(), now)));
+            market.replacePrices(prices);
         }
         if (part.includes(Part.EDITS)) {
             MarketOverrides.Snapshot restored = backup.edits();

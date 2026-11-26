@@ -105,7 +105,9 @@ public final class CatalogExport {
         }
         Map<String, String> values = new HashMap<>();
         for (String field : CatalogColumns.OPTIONAL_FIELDS.keySet()) {
-            values.put(field, CatalogJson.value(entry, field).map(value -> field.equals("class")
+            values.put(field, CatalogJson.value(entry, field).map(value -> value.isJsonObject()
+                    ? (value.getAsJsonObject().size() == 1 ? value.getAsJsonObject().get("provider").getAsString() : value.toString())
+                    : field.equals("class")
                     ? ItemClasses.parseId(value.getAsString()).map(ItemClasses::shortName).orElse(value.getAsString())
                     : value.getAsJsonPrimitive().isNumber() && CatalogColumns.OPTIONAL_FIELDS.get(field) == CatalogColumns.Kind.DECIMAL
                     ? CatalogColumns.decimal(value.getAsDouble()) : value.getAsString()).orElse(""));

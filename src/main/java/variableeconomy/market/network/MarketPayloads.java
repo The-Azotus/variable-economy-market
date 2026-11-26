@@ -3,7 +3,6 @@ package variableeconomy.market.network;
 import variableeconomy.market.MarketModule;
 import variableeconomy.market.data.TradeHistory;
 import variableeconomy.market.service.MarketService;
-import variableeconomy.market.service.PriceModel;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -12,6 +11,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,51 +36,76 @@ public final class MarketPayloads {
             },
             buf -> buf.readBoolean() ? OptionalLong.of(ByteBufCodecs.VAR_LONG.decode(buf)) : OptionalLong.empty());
 
-    /** Pricing inputs on the wire. Doubles travel as exact bits so client and server price identically. */
-    private static final StreamCodec<ByteBuf, PriceModel.Inputs> INPUTS_CODEC = StreamCodec.of(
-            (buf, in) -> {
-                ByteBufCodecs.VAR_INT.encode(buf, in.basePrice());
-                buf.writeDouble(in.markup());
-                buf.writeDouble(in.sellFee());
-                buf.writeDouble(in.minBuyMarkup());
-                buf.writeBoolean(in.unlimited());
-                buf.writeBoolean(in.dynamic());
-                buf.writeDouble(in.sellImpact());
-                buf.writeDouble(in.buyImpact());
-                buf.writeDouble(in.floor());
-                buf.writeDouble(in.ceiling());
-                buf.writeDouble(in.recovery());
+    /** An exact price on the wire: its digits and scale, so the client shows exactly what the server worked out. */
+    private static final StreamCodec<ByteBuf, BigDecimal> DECIMAL_CODEC = StreamCodec.of(
+            (buf, value) -> {
+                byte[] digits = value.unscaledValue().toByteArray();
+                ByteBufCodecs.VAR_INT.encode(buf, digits.length);
+                buf.writeBytes(digits);
+                ByteBufCodecs.VAR_INT.encode(buf, value.scale());
             },
-            buf -> new PriceModel.Inputs(ByteBufCodecs.VAR_INT.decode(buf), buf.readDouble(), buf.readDouble(),
-                    buf.readDouble(), buf.readBoolean(), buf.readBoolean(), buf.readDouble(), buf.readDouble(),
-                    buf.readDouble(), buf.readDouble(), buf.readDouble()));
+            buf -> {
+                int length = ByteBufCodecs.VAR_INT.decode(buf);
+                if (length < 1 || length > 64) {
+                    throw new IllegalArgumentException("Bad price length " + length);
+                }
+                byte[] digits = new byte[length];
+                buf.readBytes(digits);
+                return new BigDecimal(new java.math.BigInteger(digits), ByteBufCodecs.VAR_INT.decode(buf));
+            });
+
+    /** Running totals on the wire. */
+    private static final StreamCodec<ByteBuf, long[]> TOTALS_CODEC = StreamCodec.of(
+            (buf, totals) -> {
+                ByteBufCodecs.VAR_INT.encode(buf, totals.length);
+                for (long total : totals) {
+                    ByteBufCodecs.VAR_LONG.encode(buf, total);
+                }
+            },
+            buf -> {
+                int length = ByteBufCodecs.VAR_INT.decode(buf);
+                if (length < 0 || length > MarketPayloads.MAX_QUOTED_QUANTITY) {
+                    throw new IllegalArgumentException("Bad quote length " + length);
+                }
+                long[] totals = new long[length];
+                for (int i = 0; i < length; i++) {
+                    totals[i] = ByteBufCodecs.VAR_LONG.decode(buf);
+                }
+                return totals;
+            });
+
+    /** The most units a quote table covers: a whole main inventory of 64-stacks. */
+    public static final int MAX_QUOTED_QUANTITY = 36 * 64;
 
     /**
-     * One listed item as every player sees it. The client prices orders itself from {@code inputs} and
-     * {@code factor} with the same {@link PriceModel} the server uses. {@code stock} is what players can buy, empty for
+     * One listed item as every player sees it, priced by the server: the next unit's payout and charge, exact.
+     * {@code index} is how its price stands against normal (1.0). {@code stock} is what players can buy, empty for
      * unlimited items; {@code room} is how many more the market takes before refusing a sale, empty for no limit;
-     * {@code maxStock} is the item's maximum stock, empty for none.
+     * {@code maxStock} is the item's maximum stock, empty for none. Totals for several units come from a
+     * {@link QuoteTable}.
      */
-    public record Row(ResourceLocation item, boolean canSell, boolean canBuy, OptionalLong stock,
-                      PriceModel.Inputs inputs, double factor, OptionalLong room, OptionalLong maxStock) {
+    public record Row(ResourceLocation item, boolean canSell, boolean canBuy, OptionalLong stock, BigDecimal pays,
+                      BigDecimal charges, double index, OptionalLong room, OptionalLong maxStock) {
         public static final StreamCodec<ByteBuf, Row> CODEC = StreamCodec.of(
                 (buf, row) -> {
                     ResourceLocation.STREAM_CODEC.encode(buf, row.item());
                     buf.writeBoolean(row.canSell());
                     buf.writeBoolean(row.canBuy());
                     STOCK_CODEC.encode(buf, row.stock());
-                    INPUTS_CODEC.encode(buf, row.inputs());
-                    buf.writeDouble(row.factor());
+                    DECIMAL_CODEC.encode(buf, row.pays());
+                    DECIMAL_CODEC.encode(buf, row.charges());
+                    buf.writeDouble(row.index());
                     STOCK_CODEC.encode(buf, row.room());
                     STOCK_CODEC.encode(buf, row.maxStock());
                 },
                 buf -> new Row(ResourceLocation.STREAM_CODEC.decode(buf), buf.readBoolean(), buf.readBoolean(),
-                        STOCK_CODEC.decode(buf), INPUTS_CODEC.decode(buf), buf.readDouble(), STOCK_CODEC.decode(buf),
-                        STOCK_CODEC.decode(buf)));
+                        STOCK_CODEC.decode(buf), DECIMAL_CODEC.decode(buf), DECIMAL_CODEC.decode(buf), buf.readDouble(),
+                        STOCK_CODEC.decode(buf), STOCK_CODEC.decode(buf)));
 
         /** A row with no stock limits beyond {@code stock}. */
-        public Row(ResourceLocation item, boolean canSell, boolean canBuy, OptionalLong stock, PriceModel.Inputs inputs, double factor) {
-            this(item, canSell, canBuy, stock, inputs, factor, OptionalLong.empty(), OptionalLong.empty());
+        public Row(ResourceLocation item, boolean canSell, boolean canBuy, OptionalLong stock, BigDecimal pays, BigDecimal charges,
+                   double index) {
+            this(item, canSell, canBuy, stock, pays, charges, index, OptionalLong.empty(), OptionalLong.empty());
         }
 
         /** Whether the market takes {@code qty} more right now. */
@@ -99,32 +124,62 @@ public final class MarketPayloads {
 
         /** What the market pays for the next unit. */
         public long sellPrice() {
-            return PriceModel.unitSellPrice(inputs, factor);
+            return pays.setScale(0, RoundingMode.FLOOR).longValue();
         }
 
         /** What the market charges for the next unit. */
         public long buyPrice() {
-            return PriceModel.unitBuyPrice(inputs, factor);
+            return charges.setScale(0, RoundingMode.CEILING).longValue();
         }
 
         /** What the market pays for the next unit, unrounded, so cheap items don't show as 0. Display only. */
         public BigDecimal exactSellPrice() {
-            return PriceModel.exactUnitSellPrice(inputs, factor);
+            return pays;
         }
 
         /** What the market charges for the next unit, unrounded. Display only. */
         public BigDecimal exactBuyPrice() {
-            return PriceModel.exactUnitBuyPrice(inputs, factor);
+            return charges;
+        }
+    }
+
+    /** Client to server: the totals for an item, for the screen's buttons, the Selling box and tooltips. */
+    public record QuoteRequest(ResourceLocation item) implements CustomPacketPayload {
+        public static final Type<QuoteRequest> TYPE = payloadType("quote_request");
+        public static final StreamCodec<RegistryFriendlyByteBuf, QuoteRequest> CODEC = StreamCodec.composite(
+                ResourceLocation.STREAM_CODEC, QuoteRequest::item, QuoteRequest::new);
+
+        @Override
+        public Type<QuoteRequest> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * Server to client: what selling and buying 1, 2, 3 … units of an item would total now, element {@code i} being
+     * the total for {@code i + 1}. Empty when the item can't be traded that way, or its price can't be worked out.
+     */
+    public record QuoteTable(ResourceLocation item, long[] sell, long[] buy) implements CustomPacketPayload {
+        public static final Type<QuoteTable> TYPE = payloadType("quote_table");
+        public static final StreamCodec<RegistryFriendlyByteBuf, QuoteTable> CODEC = StreamCodec.composite(
+                ResourceLocation.STREAM_CODEC, QuoteTable::item,
+                TOTALS_CODEC, QuoteTable::sell,
+                TOTALS_CODEC, QuoteTable::buy,
+                QuoteTable::new);
+
+        /** The total for selling {@code qty}, if quoted. */
+        public OptionalLong sellTotal(int qty) {
+            return qty >= 1 && qty <= sell.length ? OptionalLong.of(sell[qty - 1]) : OptionalLong.empty();
         }
 
-        /** The exact total the server will pay for selling {@code qty}. */
-        public long sellTotal(int qty) {
-            return PriceModel.sell(inputs, factor, qty).total();
+        /** The total for buying {@code qty}, if quoted. */
+        public OptionalLong buyTotal(int qty) {
+            return qty >= 1 && qty <= buy.length ? OptionalLong.of(buy[qty - 1]) : OptionalLong.empty();
         }
 
-        /** The exact total the server will charge for buying {@code qty}. */
-        public long buyTotal(int qty) {
-            return PriceModel.buy(inputs, factor, qty).total();
+        @Override
+        public Type<QuoteTable> type() {
+            return TYPE;
         }
     }
 

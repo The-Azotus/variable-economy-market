@@ -31,9 +31,12 @@ public final class SellPriceTooltip {
             return;
         }
         Component each = PriceFormat.money(PriceFormat.unitPrice(row.exactSellPrice(), RoundingMode.FLOOR));
-        Component line = stack.getCount() > 1
+        // A stack's value is the server's quote (each unit sold lowers the price); until it arrives, the unit price alone.
+        java.util.OptionalLong stackTotal = stack.getCount() > 1
+                ? ClientMarketState.sellTotal(row.item(), stack.getCount()) : java.util.OptionalLong.empty();
+        Component line = stackTotal.isPresent()
                 ? Component.translatable("tooltip.variable_economy_market.sell_price_stack", each,
-                PriceFormat.amount(row.sellTotal(stack.getCount())), stack.getCount())
+                PriceFormat.amount(stackTotal.getAsLong()), stack.getCount())
                 : Component.translatable("tooltip.variable_economy_market.sell_price", each);
         event.getToolTip().add(line.copy().withColor(GOLD));
     }

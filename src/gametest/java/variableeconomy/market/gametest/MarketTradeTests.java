@@ -464,19 +464,24 @@ public final class MarketTradeTests {
 
     @GameTest(template = EMPTY)
     public static void maxBuyRespectsEveryLimitAndItsQuantityTrades(GameTestHelper helper) {
-        PriceModel.Inputs iron = PriceModel.inputs(MarketCatalog.INSTANCE.get(Items.IRON_INGOT).orElseThrow());
-        PriceModel.Inputs cobble = PriceModel.inputs(MarketCatalog.INSTANCE.get(Items.COBBLESTONE).orElseThrow());
-        helper.assertValueEqual(OrderMath.maxBuy(iron, 1.0, 1_000_000, OptionalLong.of(5), 10_000, 640), 5, "stock limits");
-        helper.assertValueEqual(OrderMath.maxBuy(iron, 1.0, 1_000_000, OptionalLong.of(5_000), 70, 640), 70, "room limits");
-        helper.assertValueEqual(OrderMath.maxBuy(iron, 1.0, 1_000_000, OptionalLong.of(5_000), 10_000, 640), 640, "order limit");
-        helper.assertValueEqual(OrderMath.maxBuy(iron, 1.0, 23, OptionalLong.of(5_000), 10_000, 640), 0, "can't afford one at 24");
-        helper.assertValueEqual(OrderMath.maxBuy(cobble, 1.0, 1_000_000, OptionalLong.empty(), 10_000, 640), 640,
+        CatalogEntry ironEntry = MarketCatalog.INSTANCE.get(Items.IRON_INGOT).orElseThrow();
+        PriceModel.Inputs iron = PriceModel.inputs(ironEntry);
+        long[] ironTable = buyTable(ironEntry, 1.0);
+        long[] cobbleTable = buyTable(MarketCatalog.INSTANCE.get(Items.COBBLESTONE).orElseThrow(), 1.0);
+        helper.assertValueEqual(OrderMath.maxBuy(ironTable, 1_000_000, OptionalLong.of(5), 10_000, 640), 5, "stock limits");
+        helper.assertValueEqual(OrderMath.maxBuy(ironTable, 1_000_000, OptionalLong.of(5_000), 70, 640), 70, "room limits");
+        helper.assertValueEqual(OrderMath.maxBuy(ironTable, 1_000_000, OptionalLong.of(5_000), 10_000, 640), 640, "order limit");
+        helper.assertValueEqual(OrderMath.maxBuy(ironTable, 23, OptionalLong.of(5_000), 10_000, 640), 0, "can't afford one at 24");
+        helper.assertValueEqual(OrderMath.maxBuy(cobbleTable, 1_000_000, OptionalLong.empty(), 10_000, 640), 640,
                 "unlimited stock isn't a limit");
-        helper.assertValueEqual(OrderMath.maxBuy(iron, 1.0, 1_000_000, OptionalLong.of(0), 10_000, 640), 0, "out of stock");
+        helper.assertValueEqual(OrderMath.maxBuy(ironTable, 1_000_000, OptionalLong.of(0), 10_000, 640), 0, "out of stock");
+        helper.assertValueEqual(OrderMath.maxBuy(java.util.Arrays.copyOf(ironTable, 10), 1_000_000, OptionalLong.of(5_000), 10_000, 640),
+                10, "nothing beyond what was quoted");
         // With money the limit, Max is the largest order the balance covers at its true total, not balance ÷ price.
         for (double factor : List.of(1.0, 0.5, 3.0)) {
+            long[] table = buyTable(ironEntry, factor);
             for (long balance : List.of(24L, 1_000L, 7_777L, 15_000L)) {
-                int max = OrderMath.maxBuy(iron, factor, balance, OptionalLong.of(5_000), 10_000, 640);
+                int max = OrderMath.maxBuy(table, balance, OptionalLong.of(5_000), 10_000, 640);
                 helper.assertTrue(max == 0 || PriceModel.buy(iron, factor, max).total() <= balance, "max " + max + " is affordable");
                 helper.assertTrue(max == 640 || PriceModel.buy(iron, factor, max + 1).total() > balance, "one more isn't: " + max);
             }
@@ -491,9 +496,10 @@ public final class MarketTradeTests {
         f.deposit(2_000);
         MarketPayloads.PlayerState state = MarketSync.playerState(f.player);
         MarketService.Quote quote = f.quote(Items.IRON_INGOT);
-        int max = OrderMath.maxBuy(quote.inputs(), quote.factor(), state.balance(), quote.stock(),
+        long[] quoted = MarketSync.quoteTable(f.player, key(Items.IRON_INGOT)).buy();
+        int max = OrderMath.maxBuy(quoted, state.balance(), quote.stock(),
                 state.room(key(Items.IRON_INGOT), 64), MarketConfig.maxQuantityPerRequest());
-        long cost = PriceModel.buy(quote.inputs(), quote.factor(), max).total();
+        long cost = quoted[max - 1];
         f.assertRejectedUnchanged(Result.NO_FUNDS, () -> MarketService.tryBuy(f.player, Items.IRON_INGOT, max + 1, ANY_PRICE));
         f.assertResult(MarketService.tryBuy(f.player, Items.IRON_INGOT, max, OptionalLong.of(cost)), Result.OK);
         helper.succeed();
@@ -517,16 +523,22 @@ public final class MarketTradeTests {
         helper.succeed();
     }
 
+    /** What buying 1 … 640 of an entry would total at a price factor, as the engine quotes it. */
+    private static long[] buyTable(CatalogEntry entry, double factor) {
+        return variableeconomy.market.pricing.PricingEngine.totals(variableeconomy.market.pricing.PricingEngine.simulated(entry,
+                variableeconomy.market.pricing.ProviderState.of("s", factor), OptionalLong.of(10_000)), true, 640);
+    }
+
+    private static MarketPayloads.Row row(String name, boolean canSell, boolean canBuy, OptionalLong stock, int pays, int charges, double index) {
+        return new MarketPayloads.Row(ResourceLocation.withDefaultNamespace(name), canSell, canBuy, stock,
+                java.math.BigDecimal.valueOf(pays), java.math.BigDecimal.valueOf(charges), index);
+    }
+
     @GameTest(template = EMPTY)
     public static void listSortsAndFiltersWithoutTouchingTheMarket(GameTestHelper helper) {
-        PriceModel.Inputs cheap = inputs(2, 0.5, 0.0, false);
-        PriceModel.Inputs dear = inputs(100, 0.5, 0.0, false);
-        MarketPayloads.Row apple = new MarketPayloads.Row(ResourceLocation.withDefaultNamespace("apple"), true, true,
-                OptionalLong.of(0), cheap, 1.0);
-        MarketPayloads.Row bread = new MarketPayloads.Row(ResourceLocation.withDefaultNamespace("bread"), true, false,
-                OptionalLong.of(50), dear, 1.0);
-        MarketPayloads.Row cake = new MarketPayloads.Row(ResourceLocation.withDefaultNamespace("cake"), false, true,
-                OptionalLong.empty(), dear, 0.5);
+        MarketPayloads.Row apple = row("apple", true, true, OptionalLong.of(0), 2, 3, 1.0);
+        MarketPayloads.Row bread = row("bread", true, false, OptionalLong.of(50), 100, 150, 1.0);
+        MarketPayloads.Row cake = row("cake", false, true, OptionalLong.empty(), 50, 75, 0.5);
         List<MarketPayloads.Row> rows = List.of(cake, bread, apple);
         java.util.function.Function<MarketPayloads.Row, String> name = row -> row.item().getPath();
 
@@ -557,8 +569,7 @@ public final class MarketTradeTests {
                 "Buyable hides apple for stock, bread because it isn't sold");
         helper.assertValueEqual(hidden.apply(MarketListing.Filter.CAN_SELL), List.of(), "Sellable hides nothing for stock");
         helper.assertValueEqual(hidden.apply(MarketListing.Filter.HELD), List.of(), "Held hides nothing for stock");
-        MarketPayloads.Row lamp = new MarketPayloads.Row(ResourceLocation.withDefaultNamespace("lamp"), false, true,
-                OptionalLong.of(0), dear, 1.0);
+        MarketPayloads.Row lamp = row("lamp", false, true, OptionalLong.of(0), 100, 150, 1.0);
         helper.assertTrue(!MarketListing.shows(MarketListing.Filter.ALL, lamp, 0) && !MarketListing.hiddenForStock(MarketListing.Filter.ALL, lamp)
                         && !MarketListing.hiddenForStock(MarketListing.Filter.CAN_BUY, lamp),
                 "a sold-out item the market doesn't buy isn't counted, since Sellable wouldn't show it either");

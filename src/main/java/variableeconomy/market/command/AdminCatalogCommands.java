@@ -105,6 +105,14 @@ final class AdminCatalogCommands {
             case BOOLEAN -> new Field(name, BoolArgumentType.bool(), (c, a) -> new JsonPrimitive(BoolArgumentType.getBool(c, a)), null, name);
             case CHOICE -> new Field(name, StringArgumentType.word(), (c, a) -> new JsonPrimitive(StringArgumentType.getString(c, a)),
                     (c, builder) -> SharedSuggestionProvider.suggest(field.choices(), builder), name);
+            // pricing by command names the provider; its settings go in catalog files, classes or the spreadsheet.
+            case OBJECT -> new Field(name, ResourceLocationArgument.id(), (c, a) -> {
+                JsonObject object = new JsonObject();
+                object.addProperty("provider", typed(c, a));
+                return object;
+            }, (c, builder) -> SharedSuggestionProvider.suggest(
+                    variableeconomy.market.pricing.Providers.all().keySet().stream().map(variableeconomy.market.pricing.Providers::shortName), builder),
+                    name);
         };
     }
 

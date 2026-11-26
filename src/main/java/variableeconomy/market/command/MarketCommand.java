@@ -271,9 +271,12 @@ public final class MarketCommand {
         String sell = q.entry().canSell() ? q.sellPrice() + " " + unit : "disabled";
         String buy = q.entry().canBuy() ? q.buyPrice() + " " + unit : "disabled";
         String stock = describeStock(ctx.getSource().getServer(), item);
-        String factor = q.entry().dynamic() ? "%.4f".formatted(q.factor()) : "fixed";
-        ctx.getSource().sendSuccess(() -> Component.literal("%s — market pays %s, market charges %s, stock %s, price factor %s"
-                .formatted(id(item), sell, buy, stock, factor)), false);
+        String pricing = q.entry().dynamic()
+                ? "%s, %s of normal".formatted(variableeconomy.market.pricing.Providers.shortName(q.priced().provider().id()),
+                Math.round(q.factor() * 1000) / 10.0 + "%")
+                : "fixed";
+        ctx.getSource().sendSuccess(() -> Component.literal("%s — market pays %s, market charges %s, stock %s, pricing %s"
+                .formatted(id(item), sell, buy, stock, pricing)), false);
         return 1;
     }
 
@@ -300,12 +303,13 @@ public final class MarketCommand {
     private static int resetPrice(CommandContext<CommandSourceStack> ctx) {
         Item item = item(ctx);
         var server = ctx.getSource().getServer();
-        MarketStockData.Factor before = MarketStockData.get(server).factorsView().get(id(item));
+        Optional<MarketStockData.StoredPrice> before = MarketStockData.get(server).price(id(item));
         boolean moved = MarketStockData.get(server).resetFactor(id(item));
         MarketService.sampleHistory(server);
         MarketSync.broadcastRow(server, item);
         CoreApi.audit().record(ctx.getSource(), "resetprice", id(item).toString(), moved ? "ok" : "already at base",
-                before == null ? null : new JsonPrimitive(before.value()), new JsonPrimitive(1.0));
+                before.map(price -> (com.google.gson.JsonElement) new JsonPrimitive(price.state().values().toString())).orElse(null),
+                new JsonPrimitive("rest"));
         ctx.getSource().sendSuccess(() -> Component.literal(moved
                 ? "Reset %s to its base price".formatted(id(item))
                 : "%s was already at its base price".formatted(id(item))), true);
@@ -355,11 +359,12 @@ public final class MarketCommand {
         MarketStockData market = MarketStockData.get(server);
         long now = MarketStockData.now(server);
         Map<ResourceLocation, Double> moved = new java.util.HashMap<>();
-        for (ResourceLocation id : market.factorsView().keySet()) {
+        for (ResourceLocation id : market.pricesView().keySet()) {
             if (include.test(id)) {
+                // How far the price stands from normal; an item no longer listed counts as moved.
                 double factor = BuiltInRegistries.ITEM.getOptional(id).flatMap(MarketCatalog.INSTANCE::get)
-                        .map(entry -> MarketService.currentFactor(entry, PricingEngine.inputs(entry), market, now))
-                        .orElse(market.factorsView().get(id).value());
+                        .flatMap(entry -> MarketService.quote(server, entry.item())).map(MarketService.Quote::factor)
+                        .orElse(0.0);
                 if (factor != 1.0) {
                     moved.put(id, factor);
                 }

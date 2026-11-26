@@ -145,13 +145,20 @@ final class SellBox extends ScreenTab {
         return total;
     }
 
-    /** The total the market would pay for everything in the box right now; empty if an item can't be priced. */
+    /**
+     * The total the market would pay for everything in the box right now, as the server quoted it; -1 while a quote is
+     * still on its way.
+     */
     private long total() {
         long total = 0;
         for (Entry entry : entries()) {
             MarketPayloads.Row row = ClientMarketState.rows().get(entry.item());
             if (row != null && row.canSell()) {
-                total = saturatedAdd(total, row.sellTotal(entry.quantity()));
+                java.util.OptionalLong line = ClientMarketState.sellTotal(entry.item(), entry.quantity());
+                if (line.isEmpty()) {
+                    return -1;
+                }
+                total = saturatedAdd(total, line.getAsLong());
             }
         }
         return total;
@@ -277,7 +284,11 @@ final class SellBox extends ScreenTab {
         for (Entry entry : entries()) {
             MarketPayloads.Row row = ClientMarketState.rows().get(entry.item());
             if (row != null && row.canSell()) {
-                lines.add(new MarketPayloads.SellLine(entry.item(), entry.quantity(), row.sellTotal(entry.quantity())));
+                java.util.OptionalLong quoted = ClientMarketState.sellTotal(entry.item(), entry.quantity());
+                if (quoted.isEmpty()) {
+                    return; // Still being quoted: Confirm isn't active either.
+                }
+                lines.add(new MarketPayloads.SellLine(entry.item(), entry.quantity(), quoted.getAsLong()));
             }
         }
         if (lines.isEmpty() || waiting) {
@@ -310,16 +321,19 @@ final class SellBox extends ScreenTab {
         boolean empty = entries().isEmpty();
         clearButton.active = !empty;
         long total = total();
-        Component label = Component.translatable("screen.variable_economy_market.sell_for", PriceFormat.amount(total));
+        boolean quoting = !empty && total < 0;
+        Component label = quoting ? Component.translatable("screen.variable_economy_market.sell")
+                : Component.translatable("screen.variable_economy_market.sell_for", PriceFormat.amount(total));
         if (screen.font().width(label) > confirmButton.getWidth() - 6) {
             label = Component.translatable("screen.variable_economy_market.sell_for", PriceFormat.compact(total));
         }
         confirmButton.setMessage(empty ? Component.translatable("screen.variable_economy_market.sell") : label);
         confirmButton.setTooltip(Tooltip.create(empty
                 ? Component.translatable("screen.variable_economy_market.sell_box.confirm.empty")
+                : quoting ? Component.translatable("screen.variable_economy_market.quoting")
                 : Component.translatable("screen.variable_economy_market.sell_box.confirm.tooltip",
                         PriceFormat.money(PriceFormat.amount(total)))));
-        confirmButton.active = !empty && !waiting && ClientMarketState.bulkSelling();
+        confirmButton.active = !empty && !waiting && !quoting && ClientMarketState.bulkSelling();
         if (!ClientMarketState.bulkSelling()) {
             confirmButton.setTooltip(Tooltip.create(Component.translatable("screen.variable_economy_market.sellbox.off")));
         }
@@ -512,9 +526,11 @@ final class SellBox extends ScreenTab {
             List<Component> lines = new ArrayList<>();
             lines.add(new ItemStack(entry.type()).getHoverName());
             MarketPayloads.Row row = ClientMarketState.rows().get(entry.item());
-            if (row != null && row.canSell()) {
+            java.util.OptionalLong quoted = row != null && row.canSell()
+                    ? ClientMarketState.sellTotal(entry.item(), entry.quantity()) : java.util.OptionalLong.empty();
+            if (quoted.isPresent()) {
                 lines.add(Component.translatable("screen.variable_economy_market.sell_box.entry", PriceFormat.amount(entry.quantity()),
-                        PriceFormat.money(PriceFormat.amount(row.sellTotal(entry.quantity())))).withColor(TEXT_GOOD));
+                        PriceFormat.money(PriceFormat.amount(quoted.getAsLong()))).withColor(TEXT_GOOD));
             }
             MarketPayloads.SellOutcomeLine problem = problems.get(entry.item());
             if (problem != null) {

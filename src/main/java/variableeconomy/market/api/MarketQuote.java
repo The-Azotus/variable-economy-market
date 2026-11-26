@@ -16,11 +16,13 @@ import java.util.OptionalLong;
  * @param basePrice the item's base price from the catalog
  * @param sellPrice what the market pays a player for the next unit
  * @param buyPrice  what the market charges a player for the next unit
- * @param stock     how many the market holds to sell; empty when its stock is unlimited
+ * @param stock     how many players can buy now (the stock above any minimum the market keeps); empty when its
+ *                  stock is unlimited
  * @param canSell   whether players may sell it to the market
  * @param canBuy    whether players may buy it from the market
- * @param factor    the supply and demand factor now: 1.0 is the base price, lower after players sell, higher after
- *                  they buy
+ * @param factor    how the item's price stands against normal now: 1.0 is normal, lower after players sell, higher
+ *                  after they buy. For the default {@code price_factor} pricing it is the supply and demand factor;
+ *                  other pricing providers give their own measure
  * @param itemClass the item class the catalog gives the item, such as {@code variable_economy:common_resource}; empty
  *                  if it has none
  */
@@ -36,7 +38,7 @@ public record MarketQuote(Item item, long basePrice, long sellPrice, long buyPri
      * @param stock     how many the market holds; empty when unlimited
      * @param canSell   whether players may sell it
      * @param canBuy    whether players may buy it
-     * @param factor    the supply and demand factor now
+     * @param factor    how the price stands against normal now
      * @param itemClass the item's class; empty if it has none
      */
     public MarketQuote {

@@ -21,6 +21,7 @@ public final class MarketConfig {
     public static final ModConfigSpec.IntValue INTERVAL_TICKS;
     public static final ModConfigSpec.DoubleValue FLOOR;
     public static final ModConfigSpec.DoubleValue CEILING;
+    public static final ModConfigSpec.ConfigValue<String> PRICING_PROVIDER;
     public static final ModConfigSpec.DoubleValue MARKUP;
     public static final ModConfigSpec.DoubleValue SELL_FEE;
     public static final ModConfigSpec.BooleanValue CAN_SELL;
@@ -47,8 +48,12 @@ public final class MarketConfig {
                 .comment("Largest quantity a single buy or sell request may move. Larger orders are rejected with TOO_LARGE.")
                 .defineInRange("max_quantity_per_request", 640, 1, 1_000_000);
 
-        builder.comment("Supply and demand. Each item has a price factor s, starting at 1.0. These are defaults;",
-                "catalog entries may override them (except interval_ticks).").push("pricing");
+        builder.comment("Pricing. The values below are the price_factor provider's: each item has a price factor s,",
+                "starting at 1.0. They're defaults; catalog entries may override them (except interval_ticks).").push("pricing");
+        PRICING_PROVIDER = builder
+                .comment("The pricing provider of items that don't name one: price_factor (supply and demand, the default),",
+                        "fixed, stock_based or supply_demand. See the admin guide's Pricing providers.")
+                .define("provider", "price_factor");
         SELL_IMPACT = builder
                 .comment("Each unit sold multiplies s by (1 - sell_impact).")
                 .defineInRange("sell_impact", 0.0005, 0.0, 0.5);
@@ -172,6 +177,11 @@ public final class MarketConfig {
             @Override
             public double ceiling() {
                 return MarketConfig.ceiling();
+            }
+
+            @Override
+            public String pricingProvider() {
+                return get(PRICING_PROVIDER).trim();
             }
 
             @Override

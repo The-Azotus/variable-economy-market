@@ -226,7 +226,7 @@ A `MarketQuote` holds:
 | `buyPrice` | What the market charges for the next unit. |
 | `stock` | How many players can buy now, as an `OptionalLong`: the stock above the item's `min_stock`; empty for unlimited stock. |
 | `canSell`, `canBuy` | Whether players may sell it to the market, and buy it from the market. |
-| `factor` | The supply-and-demand factor: 1.0 is the base price, lower after players sell, higher after they buy. |
+| `factor` | How the price stands against normal: 1.0 is normal, lower after players sell, higher after they buy. Under the default `price_factor` pricing it's the supply-and-demand factor. |
 | `itemClass` | The [item class](admin-guide.md#item-classes) the catalog gives the item, such as `variable_economy:common_resource`, as an `Optional<ResourceLocation>`; empty if it has none. |
 
 Quote prices are for **one** unit: every unit in an order moves the price, so an order's total isn't the unit price times the quantity. Use `sellTotal`, `buyTotal` or the total in the `TradeResult`.
@@ -279,6 +279,7 @@ Never pay the market's sell price, or any price of your own, for items the marke
 | `STOCK_FULL` | `sell` | The market's stock of the item is at its `max_stock`, and the item refuses more. |
 | `NO_SPACE` | `buy` | The items wouldn't fit in the player's main inventory. |
 | `NO_FUNDS` | `buy` | The account can't cover it. |
+| `PRICING_FAILED` | `sell`, `buy` | The item's price couldn't be worked out: its pricing provider failed. The server log says why. |
 | `TOO_LARGE` | `sell`, `buy` | A quantity above `max_quantity_per_request`, a total too large to count, or a sale that would push stock or a balance past what it can hold. |
 | `INVALID_QUANTITY` | `sell`, `buy` | A quantity of zero or less. |
 | `NOT_ALLOWED` | `sell`, `buy` | The player can't use the named account that way, or is dead. |
@@ -400,6 +401,9 @@ Its prices ship in its jar at `data/questcoins/market/questcoins.json`, as in [P
 The market's API changes. Core's are in [core's add-on guide](https://github.com/The-Azotus/variable-economy-core/blob/main/docs/api.md).
 
 - **Unreleased:**
+  - New `MarketResult.PRICING_FAILED`: the item's price couldn't be worked out (its pricing provider failed); nothing changed. The price totals (`sellTotal`, `buyTotal`, `normalSellTotal`, `lowestBuyCost`) are empty then, and `quote` too.
+  - `MarketQuote.factor` is how the price stands against normal, 1.0 being normal: the supply-and-demand factor for the default `price_factor` pricing, and each other provider's own measure.
+  - `lowestBuyCost` is the provider's lower bound on a unit's charge, or the item's `min_price` if higher. For the default pricing it is unchanged.
   - New `MarketResult.STOCK_FULL`: a sale refused because the item's stock is at its `max_stock`. Treat values you don't know as "didn't happen", as before.
   - `MarketQuote.stock` is what players can buy: the stock above the item's `min_stock` (the same as before for items without one).
   - With the server's `partial_purchases` on, `buy` of more than is in stock buys what there is; `TradeResult.quantity` says how many.

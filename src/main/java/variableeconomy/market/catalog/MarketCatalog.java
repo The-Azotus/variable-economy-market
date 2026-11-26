@@ -542,7 +542,8 @@ public final class MarketCatalog extends SimplePreparableReloadListener<MarketCa
 
     /** The rules that span two fields, as (field named in the error, the field it's checked against). */
     private static final List<List<String>> PAIRED_FIELDS = List.of(List.of("min_buy_markup", "markup"),
-            List.of("min_stock", "max_stock"), List.of("target_stock", "max_stock"), List.of("start_stock", "max_stock"));
+            List.of("min_stock", "max_stock"), List.of("target_stock", "max_stock"), List.of("start_stock", "max_stock"),
+            List.of("min_price", "max_price"));
 
     /**
      * For a change that failed only because of a value it didn't set: which value that is and how to get past it.

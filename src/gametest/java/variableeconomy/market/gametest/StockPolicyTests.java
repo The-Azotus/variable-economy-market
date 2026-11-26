@@ -255,6 +255,7 @@ public final class StockPolicyTests {
                 { "item": "minecraft:emerald", "class": "rare_resource", "base_price": 77, "markup": 0.9, "sell_fee": 0.1,
                   "can_sell": false, "can_buy": true, "stock_policy": "finite", "start_stock": 3, "min_stock": 2, "max_stock": 40,
                   "overflow": "destroy", "target_stock": 30, "restock": 4, "dynamic": false, "min_buy_markup": 0.2,
+                  "pricing": { "provider": "stock_based", "elasticity": 0.8 }, "min_price": 1, "max_price": 500,
                   "sell_impact": 0.01, "buy_impact": 0.01, "recovery": 0.3, "floor": 0.5, "ceiling": 2 }""").getAsJsonObject();
         for (Fields.Field field : Fields.ALL) {
             helper.assertTrue(json.has(field.name()), "the test sets " + field.name());

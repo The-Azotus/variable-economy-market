@@ -296,6 +296,18 @@ public final class CatalogImport {
                 }
             }
             case TEXT -> json.addProperty(name, text);
+            case JSON -> {
+                // A provider's name alone, or its whole object: {"provider": "stock_based", "elasticity": 0.8}.
+                if (!text.startsWith("{")) {
+                    json.addProperty(name, text);
+                } else {
+                    try {
+                        json.add(name, com.google.gson.JsonParser.parseString(text));
+                    } catch (RuntimeException e) {
+                        return name + " \"" + text + "\" isn't valid JSON";
+                    }
+                }
+            }
             case DECIMAL -> {
                 // Spreadsheets in some locales write a decimal comma: accept "0,5" as 0.5.
                 String normalized = text.indexOf('.') < 0 && text.chars().filter(c -> c == ',').count() == 1

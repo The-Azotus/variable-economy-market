@@ -23,6 +23,12 @@ public final class ClientMarketState {
     private static final int DEFAULT_MAX_QUANTITY = 640;
 
     private static final Map<ResourceLocation, MarketPayloads.Row> rows = new LinkedHashMap<>();
+    /** The server's totals for items recently shown, most recently used last; dropped when an item's row changes. */
+    private static final Map<ResourceLocation, MarketPayloads.QuoteTable> quotes = new LinkedHashMap<>(16, 0.75f, true);
+    private static final int QUOTES_KEPT = 64;
+    /** Quote requests on their way, with when they were sent; asked again if no answer comes within a second. */
+    private static final Map<ResourceLocation, Long> pendingQuotes = new java.util.HashMap<>();
+    private static final long QUOTE_RETRY_MS = 1000;
     private static MarketPayloads.PlayerState player = emptyPlayer();
     private static int maxQuantity = DEFAULT_MAX_QUANTITY;
     private static boolean bulkSelling = true;
@@ -50,6 +56,8 @@ public final class ClientMarketState {
 
     public static void applySnapshot(MarketPayloads.Snapshot snapshot) {
         rows.clear();
+        quotes.clear();
+        pendingQuotes.clear();
         snapshot.rows().forEach(row -> rows.put(row.item(), row));
         maxQuantity = snapshot.maxQuantity();
         bulkSelling = snapshot.bulkSelling();
@@ -60,7 +68,47 @@ public final class ClientMarketState {
     public static void applyRow(MarketPayloads.Row row) {
         MarketModule.LOGGER.debug("Market row update: {} stock={} sell={} buy={}", row.item(), row.stock(), row.sellPrice(), row.buyPrice());
         rows.put(row.item(), row);
+        // The price or stock moved, so the totals are out of date: they're asked for again when next shown.
+        quotes.remove(row.item());
+        pendingQuotes.remove(row.item());
         version++;
+    }
+
+    public static void applyQuote(MarketPayloads.QuoteTable table) {
+        quotes.put(table.item(), table);
+        pendingQuotes.remove(table.item());
+        while (quotes.size() > QUOTES_KEPT) {
+            quotes.remove(quotes.keySet().iterator().next());
+        }
+        version++;
+    }
+
+    /**
+     * The server's totals for an item, if they've arrived; otherwise empty, and they're asked for (once a second at
+     * most). Display only: the trade is priced again on the server.
+     */
+    public static java.util.Optional<MarketPayloads.QuoteTable> quote(ResourceLocation item) {
+        MarketPayloads.QuoteTable table = quotes.get(item);
+        if (table != null) {
+            return java.util.Optional.of(table);
+        }
+        long now = System.currentTimeMillis();
+        Long sent = pendingQuotes.get(item);
+        if (rows.containsKey(item) && (sent == null || now - sent > QUOTE_RETRY_MS)) {
+            pendingQuotes.put(item, now);
+            net.neoforged.neoforge.network.PacketDistributor.sendToServer(new MarketPayloads.QuoteRequest(item));
+        }
+        return java.util.Optional.empty();
+    }
+
+    /** The total for selling {@code qty} of an item, once the server has quoted it. */
+    public static java.util.OptionalLong sellTotal(ResourceLocation item, int qty) {
+        return quote(item).map(table -> table.sellTotal(qty)).orElse(java.util.OptionalLong.empty());
+    }
+
+    /** The total for buying {@code qty} of an item, once the server has quoted it. */
+    public static java.util.OptionalLong buyTotal(ResourceLocation item, int qty) {
+        return quote(item).map(table -> table.buyTotal(qty)).orElse(java.util.OptionalLong.empty());
     }
 
     public static void applyPlayerState(MarketPayloads.PlayerState state) {
@@ -181,6 +229,8 @@ public final class ClientMarketState {
     public static void reset() {
         clear();
         rows.clear();
+        quotes.clear();
+        pendingQuotes.clear();
         maxQuantity = DEFAULT_MAX_QUANTITY;
         bulkSelling = true;
     }
@@ -208,12 +258,12 @@ public final class ClientMarketState {
         return player.balance() >= total;
     }
 
-    /** The server's limit on one order's quantity. */
     /** Whether the server lets players sell the Selling box (its {@code bulk_selling}). */
     public static boolean bulkSelling() {
         return bulkSelling;
     }
 
+    /** The server's limit on one order's quantity. */
     public static int maxQuantity() {
         return maxQuantity;
     }
