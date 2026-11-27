@@ -8,6 +8,9 @@ import net.minecraft.world.level.saveddata.SavedData;
 import variableeconomy.market.api.pricing.PriceHistoryView;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -60,6 +63,31 @@ public final class MarketActivity extends SavedData {
     /** An item's activity; empty if nobody has traded it in the time kept. */
     public Optional<Item> item(ResourceLocation id) {
         return Optional.ofNullable(items.get(id));
+    }
+
+    /**
+     * One item in the market's recent-trades feed: the last minute it was traded in, units bought and sold in the time
+     * kept, and the average unit price of its last sale and last purchase (null if none is known).
+     */
+    public record Recent(ResourceLocation item, long lastMinute, long bought, long sold, BigDecimal lastSell, BigDecimal lastBuy) {
+    }
+
+    /**
+     * Items traded in the time kept before {@code tick}, most recently traded first (then by ID), at most {@code limit}.
+     * Counts only: who traded is never kept.
+     */
+    public List<Recent> recent(long tick, int limit) {
+        long from = minute(tick) - KEPT_MINUTES + 1;
+        List<Recent> found = new ArrayList<>();
+        items.forEach((id, item) -> {
+            if (item.minutes.isEmpty() || item.minutes.lastKey() < from) {
+                return;
+            }
+            found.add(new Recent(id, item.minutes.lastKey(), item.count(true, from), item.count(false, from),
+                    item.lastSell, item.lastBuy));
+        });
+        found.sort(Comparator.comparingLong(Recent::lastMinute).reversed().thenComparing(r -> r.item().toString()));
+        return found.size() > limit ? List.copyOf(found.subList(0, limit)) : found;
     }
 
     /** The minute a tick falls in. */

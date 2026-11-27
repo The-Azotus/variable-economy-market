@@ -1,11 +1,7 @@
 package variableeconomy.market.client;
 
-import variableeconomy.market.menu.MarketMenu;
-import variableeconomy.market.network.MarketPayloads;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Renderable;
@@ -13,73 +9,59 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarratableEntry;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.network.PacketDistributor;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
+import variableeconomy.market.menu.MarketMenu;
+import variableeconomy.market.network.MarketPayloads;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 
 /**
- * The market screen: the catalog, the selected item's chart and prices, Buy and Sell, and the Selling box. A button
- * in the title row switches the list between the catalog ({@link MarketTab}) and the player's recent trades
- * ({@link HistoryTab}); the frame holds the layout, the search box, the quantity controls, scrolling and the status
- * line, and hands every event to the open view.
+ * The market screen, in four tabs. Browse finds items and shows their prices (with a feed of what was traded
+ * recently); Buy purchases them; the Shipping Bin sells many items at once, all or nothing; History lists the player's
+ * own trades. This class is the frame around the tabs: the title and balance, the tab bar, the sub-tabs or Back
+ * button, the search, the status line, and the box that asks to confirm a purchase or a sale.
  *
- * <p>The screen sizes itself to the window. On a wide window the panel sits beside the list; on a narrow one it sits
- * below. The Selling box ({@link SellBox}) and the player's inventory sit along the bottom while the list keeps at
- * least {@link #MIN_LIST_ROWS_WITH_BOX} rows; on a smaller window the box is the list's third view instead. The list
- * shows as many rows as fit.
+ * <p>The screen sizes itself to the window, up to {@link #MAX_WIDTH} by {@link #MAX_HEIGHT}. On a wide window a
+ * picked item's details sit beside the list; on a narrow one they take the list's place, with a Back button.
  */
 public final class MarketScreen extends AbstractContainerScreen<MarketMenu> {
     /** The largest the screen grows to, so rows stay readable on a big window at GUI scale 1. */
     static final int MAX_WIDTH = 600;
     static final int MAX_HEIGHT = 400;
-    /** Below this width the selection panel goes under the list instead of beside it. */
+    /** At least this wide, a picked item's details sit beside the list. */
     static final int WIDE_MIN_WIDTH = 440;
-    static final int SIDE_WIDTH = 150;
     static final int MARGIN = 8;
-    static final int TAB_Y = 4;
-    static final int TAB_HEIGHT = 14;
-    /** The mode button in the title row. */
-    static final int MODE_BUTTON_WIDTH = 72;
-    static final int TOOLBAR_Y = 22;
-    static final int HEADER_Y = 42;
-    static final int LIST_X = MARGIN;
-    static final int LIST_Y = 52;
-    static final int ROW_HEIGHT = 18;
-    static final int SCROLLBAR_WIDTH = 4;
-    /** The narrow layout's panel: the selected item, the quantity controls, the trade buttons. */
-    static final int BOTTOM_PANEL_HEIGHT = 62;
-    /** Room left under the list and panel for the status line. */
-    static final int STATUS_HEIGHT = 16;
-    /** The wide panel's label/value lines under the chart. */
-    static final int INFO_LINES = 5;
-    static final int INFO_LINE_HEIGHT = 10;
-    static final int MIN_SIDE_CHART_HEIGHT = 24;
-    static final int MAX_SIDE_CHART_HEIGHT = 80;
-    static final int NARROW_CHART_WIDTH = 118;
-    static final int NARROW_CHART_HEIGHT = 16;
-    /** Width of the quantity controls: -, the box, +, Max and All. */
-    static final int CONTROLS_WIDTH = 132;
-    /** The fewest list rows kept when the Selling box sits below the list; with fewer it becomes a view of its own. */
-    static final int MIN_LIST_ROWS_WITH_BOX = 4;
+    static final int TITLE_Y = 4;
+    static final int TAB_Y = 20;
+    static final int TOOLBAR_Y = 42;
+    static final int CONTENT_Y = 64;
+    /** Room left under the content for the status line. */
+    static final int STATUS_HEIGHT = 14;
+    /** How often the recent-trades feed is asked for again while the screen is open (30 seconds). */
+    private static final int FEED_INTERVAL_TICKS = 600;
 
     static final int PANEL = 0xF0202024;
     static final int PANEL_BORDER = 0xFF5A5A64;
     static final int ROW_ALT = 0x18FFFFFF;
     static final int ROW_HOVER = 0x30FFFFFF;
     static final int ROW_SELECTED = 0x50FFFFFF;
-    static final int TAB_IDLE = 0x14FFFFFF;
-    static final int TAB_ACTIVE = 0x40FFFFFF;
     static final int TEXT = 0xFFFFFF;
     static final int TEXT_DIM = 0xA0A0A8;
     static final int TEXT_OFF = 0x606068;
@@ -89,104 +71,41 @@ public final class MarketScreen extends AbstractContainerScreen<MarketMenu> {
 
     /** Lower-case mod display names by namespace, for {@code @mod} searches. The mod list never changes in a session. */
     private static final Map<String, String> MOD_NAMES = new HashMap<>();
+    /** The tab showing, kept while the game runs so the screen reopens where it was. */
+    private static int lastTab;
 
-    /** What the list shows: the catalog, the player's recent trades, or (on a small window) the Selling box. */
-    enum Mode {
-        ITEMS, TRADES, SELL;
-
-        Component label() {
-            return Component.translatable("screen.variable_economy_market.mode." + name().toLowerCase(Locale.ROOT));
-        }
-    }
-
-    EditBox search;
-    EditBox quantity;
-    Mode mode = Mode.ITEMS;
-    private Button modeButton;
-    Button maxButton;
-    /** The quantity and trade controls, hidden in the trades view. */
-    final List<AbstractWidget> marketControls = new ArrayList<>();
-
-    private final MarketTab market = new MarketTab(this);
+    private final BrowseTab browse = new BrowseTab(this);
+    private final BuyTab buy = new BuyTab(this);
+    private final ShippingBinTab bin = new ShippingBinTab(this);
     private final HistoryTab history = new HistoryTab(this);
-    private final SellBox sellBox = new SellBox(this);
-
-    // The layout, worked out from the window size in init(). Positions are relative to leftPos/topPos.
-    boolean wide;
-    /** Whether the Selling box sits below the list; if not, it is the list's third view. */
-    boolean boxInline;
-    private int boxX;
-    private int boxY;
-    /** Whether the balance fits beside the title and mode button; if not it goes at the end of the toolbar, abbreviated. */
-    private boolean balanceInTabRow;
-    int listWidth;
-    int rows;
-    // Right edges of the numeric columns, and the left edge of the trend arrow.
-    int colStock;
-    int colBuy;
-    int colSell;
-    int colHave;
-    int colTrend;
-    int panelX;
-    int panelY;
-    int panelWidth;
-    int chartX;
-    int chartY;
-    int chartWidth;
-    int chartHeight;
-    int infoY;
-    int controlsY;
-    /** Top of the trade buttons: Buy above Sell when wide, side by side when narrow. */
-    int tradeY;
-    int noteX;
-    int noteY;
-    int noteWidth;
-    int statusY;
+    private final List<Tab> tabs = List.of(browse, buy, bin, history);
+    private int current = lastTab;
+    EditBox search;
+    private String searchText = "";
+    /** The confirm box showing, if any; while it shows, nothing beneath takes input. */
+    @Nullable
+    private ConfirmDialog dialog;
+    @Nullable
+    private Categories categories;
 
     private int seenVersion = -1;
     private String seenQuery = "";
+    /** Set when a tab's list must be rebuilt now, whatever changed. */
     boolean listDirty = true;
-    int scroll;
-    /** Whether the scrollbar's thumb is being dragged. */
-    private boolean draggingScrollbar;
-
-    /** A short explanation under the quantity, set by All and Max; it lasts until the quantity changes. */
-    Component quantityNote = Component.empty();
-    int quantityNoteFor = -1;
+    private int ticksSinceFeed = FEED_INTERVAL_TICKS;
+    private boolean opened;
 
     public MarketScreen(MarketMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
     }
 
-    /** The open view. */
-    ScreenTab activeTab() {
-        return switch (mode) {
-            case ITEMS -> market;
-            case TRADES -> history;
-            case SELL -> sellBox;
-        };
-    }
-
-    /** The mode the mode button switches to: the box is a view only when it doesn't fit below the list. */
-    private Mode nextMode() {
-        return switch (mode) {
-            case ITEMS -> Mode.TRADES;
-            case TRADES -> boxInline ? Mode.ITEMS : Mode.SELL;
-            case SELL -> Mode.ITEMS;
-        };
-    }
-
-    MarketTab market() {
-        return market;
-    }
-
-    // The two views live outside the screen's class hierarchy, so they reach its protected parts through these.
+    // The tabs reach the screen's protected parts through these.
 
     Font font() {
         return font;
     }
 
-    Minecraft minecraft() {
+    net.minecraft.client.Minecraft minecraft() {
         return minecraft;
     }
 
@@ -198,8 +117,21 @@ public final class MarketScreen extends AbstractContainerScreen<MarketMenu> {
         return topPos;
     }
 
+    /** Whether the screen is wide enough for a picked item's details to sit beside the list. */
+    boolean wide() {
+        return imageWidth >= WIDE_MIN_WIDTH;
+    }
+
     <T extends GuiEventListener & Renderable & NarratableEntry> T add(T widget) {
         return addRenderableWidget(widget);
+    }
+
+    private Tab tab() {
+        return tabs.get(current);
+    }
+
+    ShippingBinTab bin() {
+        return bin;
     }
 
     @Override
@@ -207,147 +139,130 @@ public final class MarketScreen extends AbstractContainerScreen<MarketMenu> {
         imageWidth = Math.min(MAX_WIDTH, width - MARGIN);
         imageHeight = Math.min(MAX_HEIGHT, height - MARGIN);
         super.init();
-        layout();
-        if (boxInline && mode == Mode.SELL) {
-            mode = Mode.ITEMS;
-        }
         int x = leftPos;
         int y = topPos;
+        Tab tab = tab();
+        if (!opened) {
+            // init() runs again on every resize; the tab the screen opens on is shown once.
+            opened = true;
+            tab.shown();
+        }
 
-        // init() runs again on every resize; keep what the player typed.
-        String searchText = search != null ? search.getValue() : "";
-        String quantityText = quantity != null ? quantity.getValue() : "1";
-        marketControls.clear();
+        // The tab bar.
+        int tabWidth = Math.min(110, (imageWidth - 2 * MARGIN - 3 * 2) / tabs.size());
+        for (int i = 0; i < tabs.size(); i++) {
+            int index = i;
+            Button button = addRenderableWidget(Button.builder(tabs.get(i).label(), b -> selectTab(index))
+                    .bounds(x + MARGIN + i * (tabWidth + 2), y + TAB_Y, tabWidth, 18).build());
+            button.active = i != current;
+        }
 
-        modeButton = addRenderableWidget(Button.builder(Component.empty(), b -> selectMode(nextMode()))
-                .bounds(x + MARGIN + font.width(title) + 8, y + TAB_Y, MODE_BUTTON_WIDTH, TAB_HEIGHT)
-                .tooltip(Tooltip.create(Component.translatable("screen.variable_economy_market.mode.tooltip")))
-                .build());
-
-        int toolbarEnd = (wide ? panelX - MARGIN : imageWidth - MARGIN) - (balanceInTabRow ? 0 : balanceReserve() + 4);
-        int searchWidth = Mth.clamp(toolbarEnd - LIST_X - 104, 60, 160);
-        search = new EditBox(font, x + LIST_X, y + TOOLBAR_Y + 1, searchWidth, 14, Component.translatable("screen.variable_economy_market.search"));
-        search.setHint(Component.translatable("screen.variable_economy_market.search").withColor(TEXT_DIM));
-        search.setTooltip(Tooltip.create(Component.translatable("screen.variable_economy_market.search.tooltip")));
-        search.setMaxLength(50);
-        search.setValue(searchText);
-        addRenderableWidget(search);
-        int sortX = LIST_X + searchWidth + 2;
-        market.initToolbar(x + sortX, y + TOOLBAR_Y);
-        updateListButtons();
-
-        int controlsX = wide ? panelX : MARGIN;
-        marketControls.add(addRenderableWidget(Button.builder(Component.literal("-"), b -> adjustQuantity(-step()))
-                .bounds(x + controlsX, y + controlsY, 16, 18)
-                .tooltip(Tooltip.create(Component.translatable("screen.variable_economy_market.step_hint")))
-                .build()));
-        quantity = new EditBox(font, x + controlsX + 18, y + controlsY + 2, 40, 14, Component.translatable("screen.variable_economy_market.quantity"));
-        quantity.setFilter(s -> s.isEmpty() || (s.length() <= 7 && s.chars().allMatch(Character::isDigit)));
-        quantity.setValue(quantityText);
-        marketControls.add(addRenderableWidget(quantity));
-        marketControls.add(addRenderableWidget(Button.builder(Component.literal("+"), b -> adjustQuantity(step()))
-                .bounds(x + controlsX + 60, y + controlsY, 16, 18)
-                .tooltip(Tooltip.create(Component.translatable("screen.variable_economy_market.step_hint")))
-                .build()));
-        maxButton = addRenderableWidget(Button.builder(Component.translatable("screen.variable_economy_market.max"), b -> market.fillMaxBuy())
-                .bounds(x + controlsX + 78, y + controlsY, 28, 18)
-                .tooltip(Tooltip.create(Component.translatable("screen.variable_economy_market.max.tooltip")))
-                .build());
-        marketControls.add(maxButton);
-        marketControls.add(addRenderableWidget(Button.builder(Component.translatable("screen.variable_economy_market.all"),
-                        b -> activeTab().fillAll())
-                .bounds(x + controlsX + 108, y + controlsY, 24, 18)
-                .tooltip(Tooltip.create(Component.translatable("screen.variable_economy_market.all.tooltip")))
-                .build()));
-
-        market.initTradeButtons(x, y);
-        sellBox.init(x, y, boxX, boxY);
-        updateListButtons();
+        // The toolbar: Back or the sub-tabs, the search, then the tab's own controls.
+        int toolX = x + MARGIN;
+        int right = x + imageWidth - MARGIN;
+        if (tab.inDetails()) {
+            addRenderableWidget(Button.builder(Component.translatable("screen.variable_economy_market.back"), b -> back())
+                    .bounds(toolX, y + TOOLBAR_Y, 50, 18).build());
+            toolX += 54;
+        } else {
+            List<Component> subTabs = tab.subTabs();
+            for (int i = 0; i < subTabs.size(); i++) {
+                int index = i;
+                int w = Math.max(40, font.width(subTabs.get(i)) + 10);
+                Button button = addRenderableWidget(Button.builder(subTabs.get(i), b -> selectSubTab(index))
+                        .bounds(toolX, y + TOOLBAR_Y, w, 18).build());
+                button.active = i != tab.subTab;
+                toolX += w + 2;
+            }
+            if (!subTabs.isEmpty()) {
+                toolX += 4;
+            }
+        }
+        int searchWidth = 0;
+        if (tab.showsSearch()) {
+            searchWidth = Mth.clamp(right - tab.toolbarWidth() - 4 - toolX, 60, 150);
+            search = new EditBox(font, toolX, y + TOOLBAR_Y + 2, searchWidth, 14, Component.translatable("screen.variable_economy_market.search"));
+            search.setHint(Component.translatable("screen.variable_economy_market.search").withColor(TEXT_DIM));
+            search.setTooltip(Tooltip.create(Component.translatable("screen.variable_economy_market.search.tooltip")));
+            search.setMaxLength(50);
+            search.setValue(searchText);
+            search.setResponder(value -> searchText = value);
+            addRenderableWidget(search);
+            searchWidth += 4;
+        } else {
+            search = null;
+        }
+        tab.initToolbar(toolX + searchWidth, y + TOOLBAR_Y);
+        tab.init(x + MARGIN, y + CONTENT_Y, right, y + imageHeight - STATUS_HEIGHT);
 
         seenVersion = -1;
-        market.forgetTotals();
-        scroll = Mth.clamp(scroll, 0, maxScroll());
-        market.refreshButtons();
     }
 
-    /** Works out where everything goes for the current screen size. */
-    private void layout() {
-        int right = imageWidth - MARGIN;
-        int bottom = imageHeight - STATUS_HEIGHT;
-        statusY = imageHeight - 12;
-
-        int titleEnd = MARGIN + font.width(title) + 8 + MODE_BUTTON_WIDTH;
-        balanceInTabRow = titleEnd + 8 + font.width(balanceText(widestBalance(), false)) <= right;
-
-        // The Selling box goes along the bottom if the list keeps enough rows above it; else it is a view of the list.
-        boxInline = right - MARGIN >= SellBox.WIDTH;
-        if (boxInline) {
-            placeListAndPanel(bottom - SellBox.HEIGHT - 4, true);
-            boxInline = rows >= MIN_LIST_ROWS_WITH_BOX;
-        }
-        if (boxInline) {
-            boxX = MARGIN;
-            boxY = bottom - SellBox.HEIGHT;
-        } else {
-            placeListAndPanel(bottom, true);
-            if (wide && panelX - MARGIN - LIST_X < SellBox.WIDTH) {
-                // As a view, the box takes the list's place, which must be wide enough for it.
-                placeListAndPanel(bottom, false);
-            }
-            boxX = LIST_X;
-            boxY = HEADER_Y;
-        }
-
-        int listRight = LIST_X + listWidth;
-        colTrend = listRight - 10;
-        colHave = listRight - 13;
-        colSell = colHave - 34;
-        colBuy = colSell - 42;
-        colStock = colBuy - 42;
+    private void selectTab(int index) {
+        click();
+        showTab(index);
     }
 
-    /** Places the list and the selection panel above {@code bottom}: side by side if {@code allowWide} and it fits. */
-    private void placeListAndPanel(int bottom, boolean allowWide) {
-        int right = imageWidth - MARGIN;
-        // Wide: the panel is a column on the right, stacked from the top; the chart takes spare height up to a limit.
-        wide = allowWide && imageWidth >= WIDE_MIN_WIDTH;
-        if (wide) {
-            panelWidth = SIDE_WIDTH;
-            panelX = right - SIDE_WIDTH;
-            panelY = HEADER_Y;
-            chartX = panelX;
-            chartY = panelY + 20;
-            chartWidth = panelWidth;
-            // Under the chart: 4 gap, the info lines, 4 gap, controls (21), note (11), Buy and Sell (38).
-            int below = 4 + INFO_LINES * INFO_LINE_HEIGHT + 4 + 21 + 11 + 38;
-            chartHeight = Math.min(MAX_SIDE_CHART_HEIGHT, bottom - below - chartY);
-            infoY = chartY + chartHeight + 4;
-            controlsY = infoY + INFO_LINES * INFO_LINE_HEIGHT + 4;
-            noteX = panelX;
-            noteY = controlsY + 21;
-            noteWidth = panelWidth;
-            tradeY = noteY + 11;
-            wide = chartHeight >= MIN_SIDE_CHART_HEIGHT;
+    private void showTab(int index) {
+        current = index;
+        lastTab = index;
+        tab().shown();
+        relayout();
+    }
+
+    private void selectSubTab(int index) {
+        click();
+        tab().selectSubTab(index);
+        relayout();
+    }
+
+    private void back() {
+        click();
+        tab().back();
+        relayout();
+    }
+
+    /** Lays the screen out again: after the tab, sub-tab, view or picked item changed. */
+    void relayout() {
+        listDirty = true;
+        rebuildWidgets();
+    }
+
+    void click() {
+        minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+    }
+
+    /** Shows Browse with {@code item} picked. */
+    void openBrowse(ResourceLocation item) {
+        browse.pick(item);
+        showTab(tabs.indexOf(browse));
+    }
+
+    /** Shows Buy with {@code item} picked. */
+    void openBuy(ResourceLocation item) {
+        buy.pick(item);
+        showTab(tabs.indexOf(buy));
+    }
+
+    /** Marks every copy of {@code item} the player holds in the Shipping Bin, and shows the bin. */
+    void openBinWith(ResourceLocation item) {
+        bin.markAll(BuiltInRegistries.ITEM.get(item));
+        showTab(tabs.indexOf(bin));
+    }
+
+    /** Shows the box asking to confirm {@code onConfirm}. */
+    void confirm(Component title, List<Component> lines, Component confirmLabel, Runnable onConfirm) {
+        dialog = new ConfirmDialog(title, lines, confirmLabel, onConfirm);
+        setFocused(null);
+    }
+
+    /** The screen's categories, as the server last sent them. */
+    Categories categories() {
+        MarketPayloads.Categories sent = ClientMarketState.categories();
+        if (categories == null || !categories.from(sent)) {
+            categories = new Categories(sent);
         }
-        if (wide) {
-            listWidth = panelX - MARGIN - SCROLLBAR_WIDTH - 2 - LIST_X;
-            rows = Math.max(1, (bottom - LIST_Y) / ROW_HEIGHT);
-        } else {
-            panelX = MARGIN;
-            panelWidth = right - MARGIN;
-            panelY = bottom - BOTTOM_PANEL_HEIGHT;
-            chartWidth = Math.min(NARROW_CHART_WIDTH, panelWidth / 2);
-            chartHeight = NARROW_CHART_HEIGHT;
-            chartX = right - chartWidth;
-            chartY = panelY;
-            controlsY = panelY + 20;
-            tradeY = panelY + 40;
-            noteX = MARGIN + CONTROLS_WIDTH + 4;
-            noteY = controlsY + 5;
-            noteWidth = right - noteX;
-            listWidth = right - SCROLLBAR_WIDTH - 2 - LIST_X;
-            rows = Math.max(1, (panelY - 4 - LIST_Y) / ROW_HEIGHT);
-        }
+        return categories;
     }
 
     // ---- State -----------------------------------------------------------------------------------------------
@@ -355,52 +270,30 @@ public final class MarketScreen extends AbstractContainerScreen<MarketMenu> {
     @Override
     protected void containerTick() {
         super.containerTick();
-        String query = search.getValue().trim().toLowerCase(Locale.ROOT);
+        // The bin follows the inventory, and takes its answer, whichever tab shows.
+        MarketPayloads.ShipmentOutcome outcome = ClientMarketState.takeShipmentOutcome();
+        if (outcome != null) {
+            bin.applyOutcome(outcome);
+        }
+        bin.sync();
+        if (++ticksSinceFeed >= FEED_INTERVAL_TICKS) {
+            ticksSinceFeed = 0;
+            PacketDistributor.sendToServer(new MarketPayloads.FeedRequest());
+        }
+        String query = searchText.trim().toLowerCase(Locale.ROOT);
         if (listDirty || seenVersion != ClientMarketState.version() || !query.equals(seenQuery)) {
             listDirty = false;
             seenVersion = ClientMarketState.version();
             seenQuery = query;
-            rebuildList(query);
+            tab().rebuild(query);
         }
-        market.refreshButtons();
-        market.requestHistoryIfStale();
-        MarketPayloads.SellBoxOutcome outcome = ClientMarketState.takeSellBoxOutcome();
-        if (outcome != null) {
-            sellBox.applyOutcome(outcome);
-        }
-        sellBox.sync();
+        tab().tick();
     }
 
-    private void rebuildList(String query) {
-        market.rebuildList(query);
-        scroll = Mth.clamp(scroll, 0, maxScroll());
-    }
-
-    /** Switches the list between the catalog and the player's trades, asking the server for the trades. */
-    void selectMode(Mode next) {
-        if (next == mode) {
-            return;
-        }
-        mode = next;
-        scroll = 0;
-        activeTab().opened();
-        listDirty = true;
-        updateListButtons();
-    }
-
-    /** Shows the controls the open view uses, and moves focus off any box that's now hidden. */
-    void updateListButtons() {
-        modeButton.setMessage(mode.label());
-        ScreenTab open = activeTab();
-        search.visible = open.showsSearch();
-        boolean quantityShown = open.showsQuantity();
-        marketControls.forEach(widget -> widget.visible = quantityShown);
-        market.updateWidgets(quantityShown);
-        sellBox.setShown(boxInline || mode == Mode.SELL);
-        GuiEventListener focused = getFocused();
-        if (focused == search && !search.visible || focused == quantity && !quantityShown) {
-            setFocused(null);
-        }
+    @Override
+    public void removed() {
+        super.removed();
+        ClientMarketState.clear();
     }
 
     /** Every space-separated term must match: {@code @mod}, {@code #tag}, or a plain word (see {@link #matchesTerm}). */
@@ -442,68 +335,46 @@ public final class MarketScreen extends AbstractContainerScreen<MarketMenu> {
                 .orElse(""));
     }
 
-    int quantityValue() {
-        try {
-            return Math.max(0, Integer.parseInt(quantity.getValue()));
-        } catch (NumberFormatException e) {
-            return 0;
-        }
-    }
-
-    static int step() {
-        return hasShiftDown() ? 16 : 1;
-    }
-
-    private void adjustQuantity(int delta) {
-        setQuantity(Mth.clamp(quantityValue() + delta, 1, quantityLimit()), Component.empty());
-    }
-
-    /** The largest quantity one trade may ask for. */
-    private int quantityLimit() {
-        return activeTab().quantityLimit();
-    }
-
-    void setQuantity(int value, Component note) {
-        quantity.setValue(String.valueOf(value));
-        quantityNote = note;
-        quantityNoteFor = value;
-    }
-
-    @Override
-    public void removed() {
-        super.removed();
-        ClientMarketState.clear();
+    /** A mod's display name as it shows, or its namespace. */
+    static String modDisplayName(String namespace) {
+        return ModList.get().getModContainerById(namespace).map(c -> c.getModInfo().getDisplayName()).orElse(namespace);
     }
 
     // ---- Input -----------------------------------------------------------------------------------------------
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (sellBox.mouseClicked(mouseX, mouseY, button)) {
+        if (dialog != null) {
+            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+                int clicked = dialog.clicked(mouseX, mouseY, width);
+                if (clicked != 0) {
+                    click();
+                    ConfirmDialog was = dialog;
+                    dialog = null;
+                    if (clicked > 0) {
+                        was.confirm();
+                    }
+                }
+            }
             return true;
         }
-        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && isOverScrollbar(mouseX, mouseY)) {
-            // A click on the track jumps there; holding the button drags the thumb.
-            draggingScrollbar = true;
-            scrollTo(mouseY);
+        if ((button == GLFW.GLFW_MOUSE_BUTTON_LEFT || button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) && tab().clicked(mouseX, mouseY, button)) {
             return true;
-        }
-        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            int index = rowAt(mouseX, mouseY);
-            if (index >= 0 && activeTab().rowClicked(index)) {
-                return true;
-            }
-            if (activeTab().panelClicked(mouseX, mouseY)) {
-                return true;
-            }
         }
         return super.mouseClicked(mouseX, mouseY, button);
     }
 
     @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (dialog != null) {
+            return true;
+        }
+        return tab().scrolled(mouseX, mouseY, scrollY) || super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+    }
+
+    @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        if (draggingScrollbar) {
-            scrollTo(mouseY);
+        if (dialog == null && tab().dragged(mouseY)) {
             return true;
         }
         return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
@@ -511,58 +382,28 @@ public final class MarketScreen extends AbstractContainerScreen<MarketMenu> {
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
-        if (draggingScrollbar && button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            draggingScrollbar = false;
+        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && tab().released()) {
             return true;
         }
         return super.mouseReleased(mouseX, mouseY, button);
     }
 
-    /** Whether the mouse is on the scrollbar of a list long enough to scroll. */
-    private boolean isOverScrollbar(double mouseX, double mouseY) {
-        double x = mouseX - leftPos - (LIST_X + listWidth + 2);
-        double y = mouseY - topPos - LIST_Y;
-        return mode != Mode.SELL && maxScroll() > 0
-                && x >= -1 && x < SCROLLBAR_WIDTH + 1 && y >= 0 && y < rows * ROW_HEIGHT;
-    }
-
-    /** Scrolls so the thumb's middle sits at {@code mouseY}, as far as the list allows. */
-    private void scrollTo(double mouseY) {
-        int height = rows * ROW_HEIGHT;
-        int thumb = thumbHeight();
-        if (height <= thumb || maxScroll() == 0) {
-            return;
-        }
-        double fraction = (mouseY - topPos - LIST_Y - thumb / 2.0) / (height - thumb);
-        scroll = Mth.clamp((int) Math.round(fraction * maxScroll()), 0, maxScroll());
-    }
-
-    /** The scrollbar thumb's height: the share of the list that shows, at least 12 pixels. */
-    private int thumbHeight() {
-        int height = rows * ROW_HEIGHT;
-        return Math.min(height, Math.max(12, height * rows / Math.max(1, listSize())));
-    }
-
-    /** How many rows the list has in its current mode. */
-    private int listSize() {
-        return activeTab().listSize();
-    }
-
-    @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (isOverList(mouseX, mouseY)) {
-            scroll = Mth.clamp(scroll - (int) Math.signum(scrollY), 0, maxScroll());
-            return true;
-        }
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-    }
-
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (dialog != null) {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                dialog = null;
+            } else if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+                ConfirmDialog was = dialog;
+                dialog = null;
+                was.confirm();
+            }
+            return true;
+        }
         // Keep typing in a text box from triggering the inventory key, which would close the screen.
         if (keyCode != GLFW.GLFW_KEY_ESCAPE && getFocused() instanceof EditBox box && box.canConsumeInput()) {
             // Enter leaves a number box: every box but the search.
-            if (keyCode == GLFW.GLFW_KEY_ENTER && box != search) {
+            if ((keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) && box != search) {
                 setFocused(null);
                 return true;
             }
@@ -572,33 +413,18 @@ public final class MarketScreen extends AbstractContainerScreen<MarketMenu> {
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
-    private boolean isOverList(double mouseX, double mouseY) {
-        double x = mouseX - leftPos;
-        double y = mouseY - topPos;
-        return x >= LIST_X && x < LIST_X + listWidth + 2 + SCROLLBAR_WIDTH && y >= LIST_Y && y < LIST_Y + rows * ROW_HEIGHT;
-    }
-
-    int rowAt(double mouseX, double mouseY) {
-        double x = mouseX - leftPos;
-        double y = mouseY - topPos;
-        if (x < LIST_X || x >= LIST_X + listWidth || y < LIST_Y || y >= LIST_Y + rows * ROW_HEIGHT) {
-            return -1;
-        }
-        int index = scroll + (int) ((y - LIST_Y) / ROW_HEIGHT);
-        return index < listSize() ? index : -1;
-    }
-
-    private int maxScroll() {
-        return Math.max(0, listSize() - rows);
-    }
-
     // ---- Rendering -------------------------------------------------------------------------------------------
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        super.render(graphics, mouseX, mouseY, partialTick);
-        if (!sellBox.renderSlotTooltip(graphics, mouseX, mouseY)) {
-            activeTab().renderTooltip(graphics, rowAt(mouseX, mouseY), mouseX, mouseY);
+        // Beneath the confirm box, nothing reacts to the mouse.
+        int mx = dialog == null ? mouseX : -1;
+        int my = dialog == null ? mouseY : -1;
+        super.render(graphics, mx, my, partialTick);
+        if (dialog == null) {
+            tab().renderTooltip(graphics, mouseX, mouseY);
+        } else {
+            dialog.render(graphics, font, width, height, mouseX, mouseY);
         }
     }
 
@@ -608,97 +434,91 @@ public final class MarketScreen extends AbstractContainerScreen<MarketMenu> {
         int y = topPos;
         graphics.fill(x - 1, y - 1, x + imageWidth + 1, y + imageHeight + 1, PANEL_BORDER);
         graphics.fill(x, y, x + imageWidth, y + imageHeight, PANEL);
-        graphics.drawString(font, title, x + MARGIN, y + TAB_Y + 3, TEXT, false);
-        graphics.fill(x + MARGIN, y + TAB_Y + TAB_HEIGHT, x + imageWidth - MARGIN, y + TAB_Y + TAB_HEIGHT + 1, PANEL_BORDER);
-        ScreenTab open = activeTab();
-        open.renderList(graphics, x, y, mouseX, mouseY);
-        if (mode != Mode.SELL) {
-            renderScrollbar(graphics, x, y);
-        }
-        open.renderPanel(graphics, x, y, mouseX, mouseY);
-        sellBox.render(graphics, mouseX, mouseY);
-    }
-
-    /** An item with its count and durability bar. */
-    void renderStack(GuiGraphics graphics, ItemStack stack, int x, int y) {
-        graphics.renderItem(stack, x, y);
-        graphics.renderItemDecorations(font, stack, x, y);
-    }
-
-    /** The note from All or Max, a warning when the quantity is over the order limit, or else the limit itself. */
-    void renderQuantityNote(GuiGraphics graphics, int x, int y) {
-        int limit = ClientMarketState.maxQuantity();
-        Component text;
-        int color = TEXT_DIM;
-        if (quantityValue() > limit) {
-            text = Component.translatable("screen.variable_economy_market.note.over_limit", PriceFormat.amount(limit));
-            color = TEXT_BAD;
-        } else if (!quantityNote.getString().isEmpty()) {
-            text = quantityNote;
-        } else {
-            text = Component.translatable("screen.variable_economy_market.note.limit", PriceFormat.amount(limit));
-        }
-        graphics.drawString(font, font.plainSubstrByWidth(text.getString(), noteWidth), x, y, color, false);
-    }
-
-    void infoLine(GuiGraphics graphics, String labelKey, String value, int color, int left, int right, int y) {
-        graphics.drawString(font, Component.translatable("screen.variable_economy_market." + labelKey), left, y, TEXT_DIM, false);
-        drawRight(graphics, Component.literal(value), right, y, color);
-    }
-
-    private void renderScrollbar(GuiGraphics graphics, int x, int y) {
-        int left = x + LIST_X + listWidth + 2;
-        int top = y + LIST_Y;
-        int height = rows * ROW_HEIGHT;
-        graphics.fill(left, top, left + SCROLLBAR_WIDTH, top + height, 0x40000000);
-        if (maxScroll() > 0) {
-            int thumb = thumbHeight();
-            int thumbY = top + (height - thumb) * scroll / maxScroll();
-            graphics.fill(left, thumbY, left + SCROLLBAR_WIDTH, thumbY + thumb, 0xFFA0A0A8);
-        }
+        graphics.drawString(font, title, x + MARGIN, y + TITLE_Y + 3, TEXT, false);
+        graphics.fill(x + MARGIN, y + TOOLBAR_Y - 3, x + imageWidth - MARGIN, y + TOOLBAR_Y - 2, PANEL_BORDER);
+        graphics.fill(x + MARGIN, y + CONTENT_Y - 3, x + imageWidth - MARGIN, y + CONTENT_Y - 2, PANEL_BORDER);
+        tab().render(graphics, mouseX, mouseY);
     }
 
     @Override
     protected void renderLabels(GuiGraphics graphics, int mouseX, int mouseY) {
-        long balance = ClientMarketState.balance();
-        drawRight(graphics, balanceText(balance, !balanceInTabRow), imageWidth - MARGIN,
-                balanceInTabRow ? TAB_Y + 3 : TOOLBAR_Y + 4, TEXT_MONEY);
+        // The balance, top right, in full when it fits beside the title.
+        Component balance = balanceText(ClientMarketState.balance(), false);
+        if (MARGIN + font.width(title) + 16 + font.width(balance) > imageWidth - MARGIN) {
+            balance = balanceText(ClientMarketState.balance(), true);
+        }
+        drawRight(graphics, balance, imageWidth - MARGIN, TITLE_Y + 3, TEXT_MONEY);
         Component status = ClientMarketState.status();
         if (!status.getString().isEmpty()) {
-            graphics.drawString(font, font.plainSubstrByWidth(status.getString(), imageWidth - 2 * MARGIN), MARGIN, statusY,
+            graphics.drawString(font, font.plainSubstrByWidth(status.getString(), imageWidth - 2 * MARGIN), MARGIN, imageHeight - 11,
                     ClientMarketState.statusIsError() ? TEXT_BAD : TEXT_GOOD, false);
         }
     }
 
-    /** "Bank: 1,234 bits"; abbreviated ("Bank: 123k bits") where it has to share the toolbar. */
+    /** "Bank: 1,234 bits"; abbreviated ("Bank: 123k bits") where the full amount doesn't fit. */
     private static Component balanceText(long balance, boolean abbreviated) {
         String amount = abbreviated ? PriceFormat.compact(balance) : PriceFormat.amount(balance);
         return Component.translatable("screen.variable_economy_market.balance", PriceFormat.money(amount));
     }
 
-    /** The widest balance the layout makes room for: about 100 billion, far beyond any likely fortune. */
-    private static long widestBalance() {
-        return 99_999_999_999L;
-    }
-
-    /** The toolbar room kept for the abbreviated balance: its widest form. */
-    private int balanceReserve() {
-        return font.width(balanceText(widestBalance(), true));
-    }
+    // ---- Drawing helpers the tabs share ------------------------------------------------------------------------
 
     void drawRight(GuiGraphics graphics, Component text, int right, int y, int color) {
         graphics.drawString(font, text, right - font.width(text), y, color, false);
     }
 
-    static ItemStack stack(MarketPayloads.Row row) {
-        return new ItemStack(BuiltInRegistries.ITEM.get(row.item()));
+    /** Text cut to {@code width}. */
+    void drawClipped(GuiGraphics graphics, String text, int x, int y, int width, int color) {
+        graphics.drawString(font, font.plainSubstrByWidth(text, Math.max(0, width)), x, y, color, false);
+    }
+
+    /** A label on the left and its value on the right of one line. */
+    void infoLine(GuiGraphics graphics, Component label, Component value, int color, int left, int right, int y) {
+        graphics.drawString(font, label, left, y, TEXT_DIM, false);
+        drawRight(graphics, value, right, y, color);
+    }
+
+    /** Wrapped text from {@code top} down to {@code bottom}. Returns where the next line would go. */
+    int drawWrapped(GuiGraphics graphics, Component text, int left, int top, int width, int bottom, int color) {
+        int y = top;
+        for (FormattedCharSequence line : font.split(text, Math.max(10, width))) {
+            if (y + 9 > bottom) {
+                break;
+            }
+            graphics.drawString(font, line, left, y, color, false);
+            y += 10;
+        }
+        return y;
+    }
+
+    /** Centred, wrapped text for an empty list. */
+    void drawEmpty(GuiGraphics graphics, Component text, int left, int top, int width) {
+        List<FormattedCharSequence> lines = font.split(text, Math.max(10, width - 8));
+        for (int i = 0; i < lines.size(); i++) {
+            graphics.drawCenteredString(font, lines.get(i), left + width / 2, top + 20 + i * 10, TEXT_DIM);
+        }
+    }
+
+    /** The item's own tooltip with {@code extra} lines after it. */
+    List<Component> tooltip(ItemStack stack, List<Component> extra) {
+        List<Component> lines = new ArrayList<>(getTooltipFromItem(minecraft, stack));
+        lines.addAll(extra);
+        return lines;
+    }
+
+    void showTooltip(GuiGraphics graphics, List<Component> lines, int mouseX, int mouseY) {
+        graphics.renderTooltip(font, lines, Optional.empty(), mouseX, mouseY);
+    }
+
+    static String displayName(ResourceLocation item) {
+        return BuiltInRegistries.ITEM.get(item).getDescription().getString();
     }
 
     static String displayName(MarketPayloads.Row row) {
         return displayName(row.item());
     }
 
-    static String displayName(ResourceLocation item) {
-        return BuiltInRegistries.ITEM.get(item).getDescription().getString();
+    static ItemStack stack(ResourceLocation item) {
+        return new ItemStack(BuiltInRegistries.ITEM.get(item));
     }
 }

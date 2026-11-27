@@ -8,53 +8,87 @@ Your bank account, coins and the Bank block are part of Variable Economy's core.
 
 The Market Terminal is where you buy from and sell to the server's market. Right-click one to open its screen, or type `/market` if your server allows it. If you see the message *"The market is only available at a Market Terminal on this server"*, find the block instead. If you walk more than about 8 blocks away from the terminal you opened, its screen closes.
 
-The screen fills most of the window, and the list shows as many items as fit. On a wide window the selected item's panel is to the right of the list; on a narrow one it's below it. The [Selling box](#the-selling-box) and your inventory run along the bottom.
+The screen fills most of the window and has four tabs: **Browse**, **Buy**, **Shipping Bin** and **History**. The tab you were on is open again the next time you use the market, until you quit the game. The balance of the account you're using shows at the top right, in bits (shortened, such as **123k**, on a narrow window). The line along the bottom of the screen tells you how your last trade went.
 
-| Part | What it shows |
+On a wide window, an item you click shows its details beside the list. On a narrow one the details take the list's place; **Back** returns to the list.
+
+**The search box** (in Browse, Buy and History) filters the list as you type part of an item's name. **`@create`** shows only one mod's items (by its name or ID, so `@farmer` finds Farmer's Delight). **`#ingots`** shows items with a matching tag; `#c:ingots` matches that tag's full ID. Combine words to narrow it down: `@create #plates`, or `iron ingot` (both words must match). A mod ID followed by `:`, such as `create:`, still works too.
+
+### Browse
+
+Browse is for finding items and seeing what they cost. On the left, choose what the list shows (on a smaller window, the **Category** button cycles through the same choices):
+
+- **Recent**: the items bought from or sold to the market in the last four hours, the most recently traded first. Each row shows how many players sold to the market (**Sold**) and bought from it (**Bought**) in that time, what one costs to buy now, and when it was last traded. So when someone sells something rare or expensive, you see it here without searching for it. Only the numbers are shown, never who traded. The list refreshes every 30 seconds.
+- **All items**: the whole catalog.
+- **A category**, such as *Ores and Minerals* or *Farming and Food*. An item can be in more than one. The server decides the categories; modded items are sorted in too.
+
+In **All items** and the categories, the list shows:
+
+| Column | What it shows |
 | --- | --- |
-| **Bank** (top right) | The balance of the account you're using, in bits. On a narrow screen it sits at the end of the search row and large amounts are shortened, such as **123k**. |
-| **Items / My trades** (title row) | Switches the list between the market's items and your own recent trades (see [My trades](#my-trades)). On a small window it also switches to the **Sell box**. |
-| **Search box** | Type part of an item's name to filter the list. **`@create`** shows only one mod's items (by its name or ID, so `@farmer` finds Farmer's Delight). **`#ingots`** shows items with a matching tag; `#c:ingots` matches that tag's full ID. Combine words to narrow it down: `@create #plates`, or `iron ingot` (both words must match). A mod ID followed by `:`, such as `create:`, still works too. |
-| **Sort button** | Click to cycle the order: **Name**, **Cheapest** (lowest buy price first), **Best pay** (highest sell price first), **Stock** (most first). |
-| **Filter button** | Click to cycle what's shown: **All** (every item in stock), **Buyable** (in stock and for sale), **Sellable** (the market buys it), **Held** (you have some and the market buys it). Sold-out items the market buys still appear under **Sellable** and **Held**, so you can sell them. |
-| **Stock** | How many the market has for sale. **∞** means it never runs out. **0** in red (under **Sellable** and **Held**) means it's sold out. Some items have a maximum the market holds; the panel then shows the stock as `12 / 64`. |
-| **Buy** | What the market charges you for one. Cheap items show decimals, such as **0.99**. **–** means the market doesn't sell this item. |
-| **Sell** | What the market pays you for one. **–** means the market doesn't buy this item. |
+| **Stock** | How many the market has for sale. **∞** means it never runs out. **0** in red means it's sold out. |
+| **Buy** | What the market charges you for the next one. Cheap items show decimals, such as **0.99**. **–** means the market doesn't sell this item. |
+| **Sell** | What the market pays you for the next one. **–** means the market doesn't buy this item. |
 | **Have** | How many you could sell right now. |
-| **▲ / ▼** (last column) | The price is above (▲) or below (▼) normal. Hover over the row for the exact percentage. |
+| **▲ / ▼** | The price is above (▲) or below (▼) normal. Hover over the row for the exact percentage. |
 
-The sort and filter you pick stay the same the next time you open the market, until you quit the game.
+- **Sort** cycles the order: **Name**, **Cheapest** (lowest buy price first), **Best pay** (highest sell price first), **Stock** (most first), **Traded** (most bought and sold in the last four hours first).
+- **Filter** cycles what's shown: **All** (every item in stock), **Buyable** (in stock and for sale), **Sellable** (the market buys it), **Held** (you have some and the market buys it). Sold-out items the market buys still appear under **Sellable** and **Held**, so you can sell them.
 
-Click an item to select it. Set a quantity with the box and the **−** / **+** buttons; hold Shift to change it by 16. Or use:
+The view, sort and filter you pick stay the same the next time you open the market, until you quit the game.
 
-- **Max**: sets the quantity to the most you can buy in one order. It counts your bank balance, the market's stock, the room in your inventory and the order limit, and allows for the price rising as you buy.
-- **All**: sets the quantity to every copy you hold, up to the order limit.
+Click an item to see its details:
 
-These only fill in the quantity; you still click **Buy** or **Sell**. The text beside them says what limited the amount, for example *"All you can afford"* or *"640 of 1,000 (limit)"*. Otherwise it shows the order limit, and turns red if the quantity is over it.
+- its buy and sell price for the next one;
+- its stock (as `12 / 64` when the market holds at most 64);
+- how many you hold;
+- how many were bought and sold in the last four hours, and the average price of the last purchase and the last sale;
+- a chart of its buy price (yellow) and sell price (green). Hover over the chart for the prices at that time.
 
-The **Buy** and **Sell** buttons show the total for that quantity; hover over one for the average price per item. They're greyed out if you can't afford the order, don't hold enough, don't have room, the market is out of stock, or (for Sell) the market's stock of the item is full. **All** then offers only what the market still takes, and so does the Selling box. The totals come from the server, so a moment after you change the quantity the button shows its total (until then it's greyed out). You never get a worse deal than the button shows: if the price moves in your favour just as you click, the trade goes through at the better price; if it moves against you, nothing happens and the button shows the new total.
+Two buttons go with them:
 
-Next to the selected item, a small line shows its price over the last hour or so; the dotted line is the normal price. Hover over it for the low, the high and the current price. On a wide screen the panel also lists the item's buy and sell price, stock, how many you have, and its price as a percentage of normal (**Vs. base**).
+- **Buy…** opens the Buy tab with this item picked.
+- **Sell…** puts every copy you hold in the Shipping Bin and opens it. It's greyed out (hover to see why) when the market doesn't buy the item, you hold none, or the market's stock of it is full.
 
-The line along the bottom of the screen tells you how your last trade went.
+### Buy
 
-### The Selling box
+Buy lists every item the market sells, with its stock, price and how many you have. Out-of-stock items show **0** in red. The search, **Sort** and **Category** narrow and order the list.
 
-The Selling box sells many different items at once. It sits along the bottom of the screen with your inventory beside it. On a small window it takes the list's place instead: click the title-row button until it says **Sell box**.
+Click an item to buy it. The panel shows:
 
-- **Click** a stack in your inventory to put all of it in the box. **Right-click** puts in one. **Shift-click** puts in every copy of that item you hold.
-- **Click** an item in the box to take it out again, or **right-click** to take one out. **Clear** empties the box.
-- Items the market doesn't buy from you are dimmed and can't go in: items it doesn't buy, enchanted, damaged or renamed copies, and coins. Hover over one to see why.
-- The box holds one slot per item, up to the order limit (640 by default) of each.
-- The **Sell** button under the box shows what everything in it is worth right now. Click it to sell it all.
+- the price of the next one;
+- the stock;
+- how many you hold, and the room in your inventory;
+- the quantity: type it, or use **−** / **+** (hold Shift to change it by 16). **Max** sets the most you can buy in one order: it counts your balance, the stock, the room in your inventory and the order limit, and allows for the price rising as you buy. The note under the total says what limited it, such as *"All you can afford"*;
+- the **total** for that quantity. Each one bought raises the price, so it's more than the price × the quantity. The total comes from the server, so it shows a moment after you change the quantity.
 
-Until you click **Sell**, the items stay in your inventory: the box only marks them. Closing the screen just empties the box, and nothing is ever lost.
+If you ask for more than the market has, the panel says so in red (*"Only 12 in stock"*) and **Buy** is greyed out. On servers that allow it, Buy buys what there is instead.
 
-Each item in the box is sold on its own at its current price, as long as that pays at least what the box showed. An item whose price dropped just as you clicked, or that you no longer have, stays in the box, marked in red; hover over it to see why, and click **Sell** again to sell it at the new price. The line at the bottom of the screen says how many items sold and for how much.
+Click **Buy**, then **Buy** again in the box that asks you to confirm. You never pay more than the total shown: if the price rises just as you click, nothing is bought and the panel shows the new total; if it falls, you pay the lower price. (The confirm box can be turned off with `confirm_purchases` in `config/variable_economy_market-client.toml`.)
 
-### My trades
+### The Shipping Bin
 
-Click **Items** in the title row to switch to **My trades**: your own last 50 trades, newest first, with what you bought or sold, how many, the total, and how long ago. Click a trade to go back to the item list with that item selected. Click **My trades** to switch back. Only you see your trades.
+The Shipping Bin sells many items at once. Your inventory is beside the bin (below it on a narrow window).
+
+- **Click** a stack in your inventory to put all of it in the bin. **Right-click** puts in one. **Shift-click** puts in every copy of that item you hold.
+- In the bin, **click** a line to take a stack's worth out, **right-click** to take one out, or **Shift-click** to take the whole line out. **Return all** empties the bin.
+- Coins, and enchanted, damaged or renamed copies, are dimmed and can't go in. Hover over one to see why.
+- Each line holds up to the order limit (640 by default), and no more than the market still has room for.
+
+Until you sell, the items stay in your inventory: the bin only marks them. Putting items in the bin doesn't change any price or stock, and closing the screen just empties the bin. Nothing is ever lost.
+
+Each line shows what it's estimated to fetch. A line is priced as one sale of that many, so a large line pays a little less per item than a small one, as the price falls with each one sold. **Estimated payout** under the bin is the total.
+
+Lines the market won't take stay in the bin, greyed out with the reason, and aren't counted: an item it doesn't buy (any more), or one whose stock is full.
+
+Click **Sell all** and confirm. The sale is **all or nothing**:
+
+- If every line still pays at least its estimate, everything sells at once. **Paid** under the estimate shows what you actually got. If a price rose just as you clicked, you get the higher price.
+- If any line's price has dropped below its estimate, or something else stops it (you no longer hold the items, for example), **nothing** is sold. The line that stopped it is marked in red with the reason or its new total, and the estimate updates. Click **Sell all** again to sell at the new prices.
+
+### History
+
+History lists your own last 50 trades with the market, newest first: the item, whether you **Bought** or **Sold** it, how many, the average price of one, the total, and the date and time. **All**, **Bought** and **Sold** filter the list, and the search narrows it. Click a trade to open that item in Browse. Only you see your trades.
 
 ### Trading by command
 
@@ -91,7 +125,8 @@ If an item has no such line, the market doesn't buy it. To turn the line off, se
 | --- | --- |
 | *Bought N × item for X* / *Sold N × item for X* | Done. |
 | *Price changed from X to Y. Click again to confirm* | Someone else traded, or prices recovered, just as you clicked, and the new price is worse for you. Nothing was bought or sold. The button now shows the new total. |
-| *Sold N items for X* | The Selling box sold everything in it. If some items stayed in the box, the message says how many: hover over them to see why. |
+| *Sold N items for X* | The Shipping Bin sold. If some lines stayed in the bin (the market wouldn't take them), the message says how many: hover over them to see why. |
+| *Nothing was sold: a price dropped* | A price in the Shipping Bin fell below its estimate as you clicked, so nothing was sold. The bin shows the new estimate; click **Sell all** again. |
 | *You don't have that many (enchanted, damaged or renamed copies don't count)* | You hold fewer plain copies than you tried to sell. |
 | *The market doesn't have that many in stock* | Try a smaller quantity. The server may keep part of an item's stock back. |
 | *The market can't price that item right now* | Something is wrong with how the server prices it; nothing was bought or sold. Tell an admin. |

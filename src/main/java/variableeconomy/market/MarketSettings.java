@@ -2,11 +2,14 @@ package variableeconomy.market;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import variableeconomy.market.stock.Overflow;
 import variableeconomy.market.stock.StockPolicy;
 
+import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * The market's server settings. They come from {@code config/variable_economy_market-server.toml},
@@ -113,7 +116,16 @@ public final class MarketSettings {
 
         /** @return whether players may sell many items at once from the screen (transactions.bulk_selling) */
         boolean bulkSelling();
+
+        /** @return the screen's categories, in order (browse.categories) */
+        List<String> categories();
+
+        /** @return creative tabs standing in for categories, as category=tab (browse.creative_tab_fallback) */
+        List<String> creativeTabFallback();
     }
+
+    /** The category holding every item in no other category. */
+    public static final String MISCELLANEOUS = "miscellaneous";
 
     private static volatile Source source;
 
@@ -241,6 +253,28 @@ public final class MarketSettings {
     /** Whether players may sell many items at once from the screen (transactions.bulk_selling). */
     public static boolean bulkSelling() {
         return source().bulkSelling();
+    }
+
+    /** The screen's categories, in order (browse.categories). */
+    public static List<String> categories() {
+        return source().categories();
+    }
+
+    /** Creative tabs standing in for categories, as {@code category=tab} (browse.creative_tab_fallback). */
+    public static List<String> creativeTabFallback() {
+        return source().creativeTabFallback();
+    }
+
+    /**
+     * The item tag a category stands for: a plain name is {@code variable_economy_market:category/<name>}, a full ID is
+     * itself; empty for an entry that isn't a valid ID. {@link #MISCELLANEOUS} also holds every item in no other category.
+     */
+    public static Optional<ResourceLocation> categoryTag(String category) {
+        if (category.isBlank()) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(category.contains(":") ? ResourceLocation.tryParse(category)
+                : ResourceLocation.tryBuild(MarketModule.MOD_ID, "category/" + category));
     }
 
     /** Whether {@code source} may use the market's commands: always for operators and the console, otherwise unless block-only. */

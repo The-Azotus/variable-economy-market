@@ -1,8 +1,11 @@
 package variableeconomy.market;
 
+import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.common.ModConfigSpec;
 import variableeconomy.market.stock.Overflow;
 import variableeconomy.market.stock.StockPolicy;
+
+import java.util.List;
 
 /**
  * The market's server config, {@code config/variable_economy_market-server.toml}, loaded when a server starts. The
@@ -35,6 +38,18 @@ public final class MarketConfig {
     public static final ModConfigSpec.EnumValue<Overflow> OVERFLOW;
     public static final ModConfigSpec.BooleanValue PARTIAL_PURCHASES;
     public static final ModConfigSpec.BooleanValue BULK_SELLING;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> CATEGORIES;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> CREATIVE_TAB_FALLBACK;
+
+    /** The categories the screen offers by default, in order; each but the last is an item tag of the market's. */
+    public static final List<String> DEFAULT_CATEGORIES = List.of("building_blocks", "ores_and_minerals", "farming_and_food",
+            "weapons_and_armor", "tools_and_equipment", "mob_drops", "redstone_and_technology", "potions_and_brewing",
+            MarketSettings.MISCELLANEOUS);
+    /** Which category an item in no category tag gets from the creative tab it's in, by default. */
+    public static final List<String> DEFAULT_CREATIVE_TAB_FALLBACK = List.of("building_blocks=minecraft:building_blocks",
+            "building_blocks=minecraft:colored_blocks", "building_blocks=minecraft:natural_blocks",
+            "farming_and_food=minecraft:food_and_drinks", "weapons_and_armor=minecraft:combat",
+            "tools_and_equipment=minecraft:tools_and_utilities", "redstone_and_technology=minecraft:redstone_blocks");
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -126,8 +141,25 @@ public final class MarketConfig {
                 .comment("A purchase of more than is in stock buys what there is, instead of being refused.")
                 .define("partial_purchases", false);
         BULK_SELLING = builder
-                .comment("Whether players may sell many items at once from the market screen (the Selling box).")
+                .comment("Whether players may sell from the market screen's Shipping Bin: many items at once, all or nothing.")
                 .define("bulk_selling", true);
+        builder.pop();
+
+        builder.push("browse");
+        CATEGORIES = builder
+                .comment("The categories the market screen offers, in order. Each is an item tag: a plain name like",
+                        "\"building_blocks\" is the tag variable_economy_market:category/building_blocks (the market ships these, and a",
+                        "datapack can change them), and a full ID like \"c:ores\" is that tag. An item may be in several.",
+                        "\"" + MarketSettings.MISCELLANEOUS + "\" is every item in no other category. Categories only group items on screen;",
+                        "prices come from item classes. On screen a plain name is called by the translation",
+                        "screen.variable_economy_market.category.<name>, and a full ID by tag.item.<namespace>.<path, with / as .>,",
+                        "as mods name their tags; or else by its last word.")
+                .defineListAllowEmpty("categories", DEFAULT_CATEGORIES, () -> "", MarketConfig::validCategory);
+        CREATIVE_TAB_FALLBACK = builder
+                .comment("For an item in none of the category tags: the category it gets from a creative tab it's on, as",
+                        "\"category=creative_tab_id\" (the category as written above). Lets modded items whose mods use no common",
+                        "tags still be sorted; add a mod's own tabs here, such as \"tools_and_equipment=examplemod:tools\".")
+                .defineListAllowEmpty("creative_tab_fallback", DEFAULT_CREATIVE_TAB_FALLBACK, () -> "", MarketConfig::validFallback);
         builder.pop();
 
         SPEC = builder.build();
@@ -248,7 +280,31 @@ public final class MarketConfig {
             public boolean bulkSelling() {
                 return get(BULK_SELLING);
             }
+
+            @Override
+            public List<String> categories() {
+                return List.copyOf(get(CATEGORIES));
+            }
+
+            @Override
+            public List<String> creativeTabFallback() {
+                return List.copyOf(get(CREATIVE_TAB_FALLBACK));
+            }
         });
+    }
+
+    /** A category: a plain name or a full tag ID. */
+    public static boolean validCategory(Object entry) {
+        return entry instanceof String s && MarketSettings.categoryTag(s).isPresent();
+    }
+
+    /** {@code category=creative_tab_id}. */
+    public static boolean validFallback(Object entry) {
+        if (!(entry instanceof String s)) {
+            return false;
+        }
+        int eq = s.indexOf('=');
+        return eq > 0 && validCategory(s.substring(0, eq).trim()) && ResourceLocation.tryParse(s.substring(eq + 1).trim()) != null;
     }
 
     /** Whether players reach the market by command and block, or by block only. */

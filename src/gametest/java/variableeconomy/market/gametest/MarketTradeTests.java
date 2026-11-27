@@ -573,7 +573,8 @@ public final class MarketTradeTests {
         helper.assertTrue(!MarketListing.shows(MarketListing.Filter.ALL, lamp, 0) && !MarketListing.hiddenForStock(MarketListing.Filter.ALL, lamp)
                         && !MarketListing.hiddenForStock(MarketListing.Filter.CAN_BUY, lamp),
                 "a sold-out item the market doesn't buy isn't counted, since Sellable wouldn't show it either");
-        helper.assertValueEqual(MarketListing.Sort.STOCK.next(), MarketListing.Sort.NAME, "sorts cycle");
+        helper.assertValueEqual(MarketListing.Sort.STOCK.next(), MarketListing.Sort.MOST_TRADED, "then most traded");
+        helper.assertValueEqual(MarketListing.Sort.MOST_TRADED.next(), MarketListing.Sort.NAME, "sorts cycle");
         helper.assertValueEqual(MarketListing.Filter.HELD.next(), MarketListing.Filter.ALL, "filters cycle");
         helper.succeed();
     }

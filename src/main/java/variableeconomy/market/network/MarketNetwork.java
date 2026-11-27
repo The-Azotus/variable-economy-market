@@ -7,7 +7,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /** The market's packets. */
 public final class MarketNetwork {
-    private static final String PROTOCOL_VERSION = "19";
+    private static final String PROTOCOL_VERSION = "20";
 
     private MarketNetwork() {
     }
@@ -24,11 +24,18 @@ public final class MarketNetwork {
                 MarketSync.handleTradeRequest(payload, player);
             }
         });
-        registrar.playToServer(MarketPayloads.SellBoxRequest.TYPE, MarketPayloads.SellBoxRequest.CODEC, (payload, context) -> {
+        registrar.playToServer(MarketPayloads.ShipmentRequest.TYPE, MarketPayloads.ShipmentRequest.CODEC, (payload, context) -> {
             if (context.player() instanceof ServerPlayer player) {
-                MarketSync.handleSellBox(payload, player);
+                MarketSync.handleShipment(payload, player);
             }
         });
+        registrar.playToServer(MarketPayloads.FeedRequest.TYPE, MarketPayloads.FeedRequest.CODEC, (payload, context) -> {
+            if (context.player() instanceof ServerPlayer player) {
+                MarketSync.handleFeedRequest(player);
+            }
+        });
+        registrar.playToClient(MarketPayloads.Feed.TYPE, MarketPayloads.Feed.CODEC,
+                (payload, context) -> ClientMarketState.applyFeed(payload));
         registrar.playToServer(MarketPayloads.HistoryRequest.TYPE, MarketPayloads.HistoryRequest.CODEC, (payload, context) -> {
             if (context.player() instanceof ServerPlayer player) {
                 MarketSync.handleHistoryRequest(payload, player);
@@ -58,7 +65,7 @@ public final class MarketNetwork {
                 (payload, context) -> ClientMarketState.applyPlayerState(payload));
         registrar.playToClient(MarketPayloads.TradeOutcome.TYPE, MarketPayloads.TradeOutcome.CODEC,
                 (payload, context) -> ClientMarketState.applyOutcome(payload));
-        registrar.playToClient(MarketPayloads.SellBoxOutcome.TYPE, MarketPayloads.SellBoxOutcome.CODEC,
-                (payload, context) -> ClientMarketState.applySellBoxOutcome(payload));
+        registrar.playToClient(MarketPayloads.ShipmentOutcome.TYPE, MarketPayloads.ShipmentOutcome.CODEC,
+                (payload, context) -> ClientMarketState.applyShipmentOutcome(payload));
     }
 }

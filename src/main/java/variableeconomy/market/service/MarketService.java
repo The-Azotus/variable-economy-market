@@ -201,21 +201,68 @@ public final class MarketService {
     public static TradeResult trySell(ServerPlayer player, Item item, int qty, @Nullable Expected expected, AccountId account) {
         requireServerThread(player);
         Objects.requireNonNull(account, "account");
+        SaleCheck check = checkSale(player, item, qty, expected);
+        if (check.sale() == null) {
+            return check.failure();
+        }
+        PreparedSale sale = check.sale();
+        Result accountCheck = checkAccount(player, account, false, sale.order().total());
+        if (accountCheck != Result.OK) {
+            return new TradeResult(accountCheck, 0, sale.unitPrice(), sale.order().total());
+        }
+        MarketEvents.post(applySale(player, sale, account));
+        return sale.result();
+    }
+
+    /**
+     * A sale that passed every check but the account's: what to remove, the order priced, and the state it came from.
+     * Valid only within the tick it was checked in, with nothing else changed in between.
+     */
+    public record PreparedSale(CatalogEntry entry, Item item, int quantity, PricingEngine.Priced priced,
+                               PricingEngine.Order order, long now) {
+        public long unitPrice() {
+            return order.firstUnit();
+        }
+
+        public long total() {
+            return order.total();
+        }
+
+        /** The result once it has gone through. */
+        public TradeResult result() {
+            return new TradeResult(Result.OK, quantity, unitPrice(), order.total());
+        }
+    }
+
+    /** A sale's checks: the prepared sale if they passed, otherwise the failure (and {@code sale} is null). */
+    public record SaleCheck(@Nullable PreparedSale sale, TradeResult failure) {
+        static SaleCheck failed(TradeResult failure) {
+            return new SaleCheck(null, failure);
+        }
+    }
+
+    /**
+     * Every check of a sale except the account's, in the order a single sale makes them: the player may trade, the
+     * item is listed and unlocked and the market buys it, the quantity, the price, the stock's room, the total shown,
+     * and the items held. Changes nothing.
+     */
+    public static SaleCheck checkSale(ServerPlayer player, Item item, int qty, @Nullable Expected expected) {
+        requireServerThread(player);
         if (!canTrade(player)) {
-            return TradeResult.fail(Result.NOT_ALLOWED);
+            return SaleCheck.failed(TradeResult.fail(Result.NOT_ALLOWED));
         }
         Optional<CatalogEntry> listing = MarketCatalog.INSTANCE.get(item);
         // A locked item answers exactly as an unlisted one, so the reply doesn't reveal it.
         if (listing.isEmpty() || CoreApi.itemGate().isLocked(player, item)) {
-            return TradeResult.fail(Result.NOT_LISTED);
+            return SaleCheck.failed(TradeResult.fail(Result.NOT_LISTED));
         }
         CatalogEntry entry = listing.get();
         if (!entry.canSell()) {
-            return TradeResult.fail(Result.SELL_DISABLED);
+            return SaleCheck.failed(TradeResult.fail(Result.SELL_DISABLED));
         }
         Result quantityCheck = checkQuantity(qty);
         if (quantityCheck != Result.OK) {
-            return TradeResult.fail(quantityCheck);
+            return SaleCheck.failed(TradeResult.fail(quantityCheck));
         }
 
         MarketStockData market = MarketStockData.get(player.server);
@@ -226,46 +273,63 @@ public final class MarketService {
             priced = PricingEngine.at(market, MarketActivity.get(player.server), entry, now);
             order = PricingEngine.sell(priced, qty);
         } catch (PricingException e) {
-            return TradeResult.fail(Result.PRICING_FAILED);
+            return SaleCheck.failed(TradeResult.fail(Result.PRICING_FAILED));
         }
         long unitPrice = order.firstUnit();
         long stock = market.getStock(entry.itemId());
         Result stockCheck = StockLedger.checkSale(entry, stock, qty);
         if (!fitsBank(order) || stockCheck == Result.TOO_LARGE) {
-            return new TradeResult(Result.TOO_LARGE, 0, unitPrice, 0);
+            return SaleCheck.failed(new TradeResult(Result.TOO_LARGE, 0, unitPrice, 0));
         }
         if (stockCheck != Result.OK) {
-            return new TradeResult(stockCheck, 0, unitPrice, order.total());
+            return SaleCheck.failed(new TradeResult(stockCheck, 0, unitPrice, order.total()));
         }
         if (expected != null && !expected.accepts(order.total(), false)) {
-            return new TradeResult(Result.PRICE_CHANGED, 0, unitPrice, order.total());
+            return SaleCheck.failed(new TradeResult(Result.PRICE_CHANGED, 0, unitPrice, order.total()));
         }
 
         if (PlayerItems.count(player, entry::matches) < qty) {
-            return new TradeResult(Result.NOT_ENOUGH_ITEMS, 0, unitPrice, order.total());
+            return SaleCheck.failed(new TradeResult(Result.NOT_ENOUGH_ITEMS, 0, unitPrice, order.total()));
         }
-        Result accountCheck = checkAccount(player, account, false, order.total());
-        if (accountCheck != Result.OK) {
-            return new TradeResult(accountCheck, 0, unitPrice, order.total());
-        }
+        return new SaleCheck(new PreparedSale(entry, item, qty, priced, order, now), TradeResult.fail(Result.OK));
+    }
 
-        // Nothing has changed yet. Everything below always succeeds: the account takes the payment (checked above).
+    /**
+     * Makes a checked sale: takes the items, updates stock, price and the records, and pays {@code account}, whose
+     * checks the caller has made ({@link #checkSaleAccount}). Can't fail. Returns the trade's event for the caller to
+     * post once its whole change is complete.
+     */
+    public static MarketTradeEvent applySale(ServerPlayer player, PreparedSale sale, AccountId account) {
+        CatalogEntry entry = sale.entry();
+        int qty = sale.quantity();
+        long total = sale.total();
+        MarketStockData market = MarketStockData.get(player.server);
         PlayerItems.remove(player, entry::matches, qty);
         StockLedger.applySale(entry, market, qty);
-        commitPrice(market, priced, order);
-        market.recordTrade(entry.itemId(), false, qty, order.total());
-        MarketActivity.get(player.server).record(entry.itemId(), false, qty, order.total(), now);
+        boolean moved = commitPrice(market, sale.priced(), sale.order());
+        market.recordTrade(entry.itemId(), false, qty, total);
+        MarketActivity.get(player.server).record(entry.itemId(), false, qty, total, sale.now());
+        if (moved) {
+            recordHistoryPoint(player.server, market, entry, sale.now());
+        }
         TradeHistory.get(player.server).record(player.getUUID(),
-                new TradeHistory.Trade(System.currentTimeMillis(), entry.itemId(), false, qty, order.total()));
+                new TradeHistory.Trade(System.currentTimeMillis(), entry.itemId(), false, qty, total));
         // A sale can be worth nothing (a cheap item with a fee): then nothing is paid.
-        PaymentResult paid = order.total() == 0 ? new PaymentResult(BankResult.OK, 0, false)
-                : CoreApi.money().pay(player.server, account, order.total(), Reason.by(SALE, player.getUUID()));
+        PaymentResult paid = total == 0 ? new PaymentResult(BankResult.OK, 0, false)
+                : CoreApi.money().pay(player.server, account, total, Reason.by(SALE, player.getUUID()));
         if (!paid.ok()) {
             MarketModule.LOGGER.error("A market sale's payment of {} to {} failed after its checks passed: {}",
-                    order.total(), account, paid.result());
+                    total, account, paid.result());
         }
-        MarketEvents.post(new MarketTradeEvent(player, account, item, false, qty, unitPrice, order.total()));
-        return new TradeResult(Result.OK, qty, unitPrice, order.total());
+        return new MarketTradeEvent(player, account, sale.item(), false, qty, sale.unitPrice(), total);
+    }
+
+    /**
+     * Whether {@code account} can take {@code total} from the player's sales: it exists, the player may deposit into
+     * it, and the payment wouldn't overflow it.
+     */
+    public static Result checkSaleAccount(ServerPlayer player, AccountId account, long total) {
+        return checkAccount(player, account, false, total);
     }
 
     /**
@@ -356,9 +420,12 @@ public final class MarketService {
 
         // Money has been taken. Everything below always succeeds: stock and space were checked above.
         StockLedger.applyPurchase(entry, market, qty);
-        commitPrice(market, priced, order);
+        boolean moved = commitPrice(market, priced, order);
         market.recordTrade(entry.itemId(), true, qty, order.total());
         MarketActivity.get(player.server).record(entry.itemId(), true, qty, order.total(), now);
+        if (moved) {
+            recordHistoryPoint(player.server, market, entry, now);
+        }
         TradeHistory.get(player.server).record(player.getUUID(),
                 new TradeHistory.Trade(System.currentTimeMillis(), entry.itemId(), true, qty, order.total()));
         PlayerItems.insert(player, fresh, qty);
@@ -397,35 +464,35 @@ public final class MarketService {
         };
     }
 
-    /** Saves the pricing state an order left behind, and adds the new price to the item's history. Can't fail. */
-    private static void commitPrice(MarketStockData market, PricingEngine.Priced priced, PricingEngine.Order order) {
-        if (priced.entry().dynamic() && PricingEngine.commit(market, priced, order)) {
-            double index;
-            try {
-                index = PricingEngine.index(new PricingEngine.Priced(priced.entry(), priced.provider(), priced.context(),
-                        order.after(), order.after(), priced.now()));
-            } catch (PricingException e) {
-                return; // Already logged; the history simply skips this point.
-            }
-            market.recordHistory(priced.entry().itemId(), index, priced.now(), MarketSettings.intervalTicks());
+    /** Saves the pricing state an order left behind; whether it changed. Can't fail. */
+    private static boolean commitPrice(MarketStockData market, PricingEngine.Priced priced, PricingEngine.Order order) {
+        return priced.entry().dynamic() && PricingEngine.commit(market, priced, order);
+    }
+
+    /**
+     * Adds the item's price as it stands now (after the stock and records of a trade) to its history: the index and
+     * the next unit's payout and charge. Can't fail: a price that can't be worked out (already logged) adds no point.
+     */
+    private static void recordHistoryPoint(MinecraftServer server, MarketStockData market, CatalogEntry entry, long now) {
+        try {
+            PricingEngine.Priced priced = PricingEngine.at(market, MarketActivity.get(server), entry, now);
+            market.recordHistory(entry.itemId(), PricingEngine.index(priced), PricingEngine.unitPays(priced).doubleValue(),
+                    PricingEngine.unitCharges(priced).doubleValue(), now, MarketSettings.intervalTicks());
+        } catch (PricingException | ArithmeticException e) {
+            // The history simply skips this point.
         }
     }
 
     /**
-     * Adds how every dynamic listed item's price stands against normal to its price history. Called at each recovery
+     * Adds every dynamic listed item's price to its price history. Called at each recovery
      * step, so the history shows recovery as well as trades.
      */
     public static void sampleHistory(MinecraftServer server) {
         MarketStockData market = MarketStockData.get(server);
         long now = MarketStockData.now(server);
-        int interval = MarketSettings.intervalTicks();
         for (CatalogEntry entry : MarketCatalog.INSTANCE.entries()) {
             if (entry.dynamic()) {
-                try {
-                    market.recordHistory(entry.itemId(), PricingEngine.index(PricingEngine.at(market, MarketActivity.get(server), entry, now)), now, interval);
-                } catch (PricingException e) {
-                    // Logged by the engine.
-                }
+                recordHistoryPoint(server, market, entry, now);
             }
         }
     }

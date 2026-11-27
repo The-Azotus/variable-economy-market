@@ -9,7 +9,7 @@ This repository is the **market**, an optional add-on for [Variable Economy](htt
 - **Pricing your way.** Each item, class or the whole server picks how it's priced: supply and demand (the default), a fixed price, a price set by the market's stock, or one set by recent net demand, with optional price limits.
 - **Stock your way.** Each item's stock is finite (with an optional minimum, maximum and slow restocking), supplied only by players, or unlimited.
 - **Item classes.** Groups of items share pricing and stock behaviour: common resources stay stable, while rare items swing hard and recover slowly, so dumping a pile of something valuable doesn't pay. Admins can make and change classes in game.
-- **The Market Terminal.** A craftable block that opens the market's screen: a searchable list with prices, stock and a price chart, Buy and Sell, your recent trades, and a **Selling box** for selling many different items at once. Players can also open it with `/market` if the server allows it.
+- **The Market Terminal.** A craftable block that opens the market's screen, in four tabs: **Browse** (what was traded recently, every item by category, prices, stock and a price chart), **Buy**, the **Shipping Bin** for selling many different items at once, and **History**. Players can also open it with `/market` if the server allows it.
 - **Prices in tooltips.** Any item the market buys shows what it pays, wherever the item appears.
 - **Built-in prices** for vanilla and 54 popular mods, each loading only if its mod is installed.
 - **Tools to price a whole modpack.** Export every item to a spreadsheet, fill in prices and import it back; let the market suggest prices for crafted items from their recipes; or edit prices in game, one item at a time or for a whole tag such as "all logs".
@@ -54,13 +54,13 @@ Bit  Bit            Bit
 
 ### The screen
 
-- **The list** shows each item's stock (**∞** never runs out), what the market charges (**Buy**), what it pays (**Sell**), how many you have, and a ▲ or ▼ when the price is above or below normal.
-- **Search** by name, by mod with `@create`, or by tag with `#ingots`. **Sort** by name, cheapest, best pay or stock, and **filter** to items in stock, buyable, sellable, or held (items you have that the market buys).
-- **Click an item** to see its price chart and prices. Set a quantity (Shift changes it by 16), or use **Max** (the most you can buy) and **All** (every copy you hold). The **Buy** and **Sell** buttons show the exact total.
-- **The Selling box**, along the bottom with your inventory: click items to put them in the box (right-click for one, Shift-click for every copy), see what they're worth, and sell them all with one click. Until you sell, the items stay in your inventory, so closing the screen never loses anything.
-- **My trades** (the button in the title row) lists your last 50 trades.
+- **Browse** shows what was bought and sold in the last four hours (so a rare item someone sold shows up without searching), the whole catalog, or one category. The list shows each item's stock (**∞** never runs out), what the market charges (**Buy**), what it pays (**Sell**), how many you have, and a ▲ or ▼ when the price is above or below normal. Click an item for its prices, recent trading and a chart of its buy and sell prices.
+- **Search** by name, by mod with `@create`, or by tag with `#ingots`. **Sort** by name, cheapest, best pay, stock or most traded, and **filter** to items in stock, buyable, sellable, or held.
+- **Buy**: pick an item and a quantity (or **Max**, the most you can buy). The panel shows the exact total and says when there isn't enough stock. You confirm each purchase.
+- **The Shipping Bin**, with your inventory beside it: click items to put them in the bin (right-click for one, Shift-click for every copy), see the estimated payout, and **Sell all**. The sale is all or nothing; items the market won't take stay in the bin with the reason. Until you sell, the items stay in your inventory, so closing the screen never loses anything.
+- **History** lists your last 50 trades with the date, the unit price and the total, filtered to bought or sold.
 
-You never get a worse deal than the screen shows. If the price moves your way just as you click, the trade goes through at the better price; if it moves against you, nothing happens and the button shows the new total.
+You never get a worse deal than the screen shows. If a price moves your way just as you click, the trade goes through at the better price; if it moves against you, nothing happens and the screen shows the new total.
 
 ### How prices move
 

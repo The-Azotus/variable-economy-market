@@ -38,7 +38,7 @@ Each layer only changes the fields it sets; everything else comes from the layer
 
 ## Letting players in
 
-The **Market Terminal** block opens the market's screen: the catalog, the selected item's chart and prices, Buy and Sell, the Selling box (many items sold at once) and the player's recent trades. `/market` opens the same screen from anywhere. A screen opened from the block closes if the player walks more than about 8 blocks away or the block is broken.
+The **Market Terminal** block opens the market's screen, in four tabs: **Browse** (a feed of what was traded in the last four hours, the catalog by [category](#categories), each item's prices, stock and price chart), **Buy**, the **Shipping Bin** (many items sold at once, all or nothing) and **History** (the player's own trades). The [player guide](player-guide.md#the-market-terminal) describes each. `/market` opens the same screen from anywhere. A screen opened from the block closes if the player walks more than about 8 blocks away or the block is broken.
 
 Choose whether players may use the commands with `access_mode` in `config/variable_economy_market-server.toml`. Core and the other add-ons each have their own `access_mode` in their own config file, so you can, say, keep `/bank` and make the market block-only.
 
@@ -644,7 +644,18 @@ The market's server config is `config/variable_economy_market-server.toml`, crea
 | `stock.max_stock` | -1 | -1 or more | The default maximum stock; -1 for none. |
 | `stock.overflow` | `REFUSE` | `REFUSE`, `DESTROY` | What a sale above the maximum does. |
 | `transactions.partial_purchases` | false | | A purchase above the stock buys what there is instead of being refused. |
-| `transactions.bulk_selling` | true | | Whether players may use the Selling box. |
+| `transactions.bulk_selling` | true | | Whether players may sell from the Shipping Bin: many items at once, all or nothing. Off, the bin's **Sell all** is greyed out and says why. |
+| `browse.categories` | the nine below | category names or tag IDs | The categories the screen offers, in order; see [Categories](#categories). |
+| `browse.creative_tab_fallback` | vanilla's tabs | `category=creative_tab_id` | The category an item in no category tag gets from a creative tab it's on. |
+
+### Categories
+
+The screen's Browse and Buy tabs group items by category. Categories only group items on screen; prices come from [item classes](#item-classes), which are separate.
+
+- `browse.categories` lists them, in order. A plain name like `building_blocks` is the item tag `variable_economy_market:category/building_blocks`; a full ID like `c:ores` is that tag. An item may be in several. `miscellaneous` holds every item in no other category.
+- The market ships tags for the defaults: `building_blocks`, `ores_and_minerals`, `farming_and_food`, `weapons_and_armor`, `tools_and_equipment`, `mob_drops`, `redstone_and_technology`, `potions_and_brewing`. They're built from the common `c:` tags where they can be, so most modded items are sorted in. A datapack can change them like any tag.
+- An item in none of the tags takes a category from the creative tab it's on, by `browse.creative_tab_fallback`: entries like `tools_and_equipment=minecraft:tools_and_utilities`. Add a mod's own tabs here, such as `tools_and_equipment=examplemod:tools`, for a mod whose items carry no common tags.
+- On screen a plain name is called by the translation `screen.variable_economy_market.category.<name>`, and a full ID by `tag.item.<namespace>.<path, with / as .>`, as mods name their tags; failing both, by its last word.
 
 Which item data doesn't stop a copy counting as plain, for market sales and the sell-price tooltips, is core's `ignored_components` setting, in `config/variable_economy-server.toml` (by default `["relics:data"]`, so relics can be sold). The data is lost with the sold item; bought items always come fresh.
 

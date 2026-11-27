@@ -115,6 +115,9 @@ public final class ProviderApiTests {
             helper.assertTrue(PricingEngine.lowestUnitCharge(priced).orElseThrow().signum() > 0, "it gives add-ons a lowest price");
             withEntry(entry, () -> {
                 MarketFixture f = new MarketFixture(helper);
+                // The provider reads the last hour's trading in iron, which other tests in this world add to: start
+                // from none, or iron may already sit at its floor.
+                variableeconomy.market.data.MarketActivity.get(f.player.server).forget(key(Items.IRON_INGOT));
                 f.setStock(Items.IRON_INGOT, 1_000);
                 f.deposit(100_000);
                 long before = f.quote(Items.IRON_INGOT).buyPrice();

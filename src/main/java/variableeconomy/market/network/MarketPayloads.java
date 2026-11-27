@@ -3,6 +3,7 @@ package variableeconomy.market.network;
 import variableeconomy.market.MarketModule;
 import variableeconomy.market.data.TradeHistory;
 import variableeconomy.market.service.MarketService;
+import variableeconomy.market.service.ShipmentService;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -143,7 +144,7 @@ public final class MarketPayloads {
         }
     }
 
-    /** Client to server: the totals for an item, for the screen's buttons, the Selling box and tooltips. */
+    /** Client to server: the totals for an item, for the screen's buttons, the Shipping Bin and tooltips. */
     public record QuoteRequest(ResourceLocation item) implements CustomPacketPayload {
         public static final Type<QuoteRequest> TYPE = payloadType("quote_request");
         public static final StreamCodec<RegistryFriendlyByteBuf, QuoteRequest> CODEC = StreamCodec.composite(
@@ -206,69 +207,146 @@ public final class MarketPayloads {
     private static final StreamCodec<ByteBuf, MarketService.Result> RESULT_CODEC =
             ByteBufCodecs.VAR_INT.map(i -> MarketService.Result.values()[i], MarketService.Result::ordinal);
 
-    /** The most lines one Selling box request may hold: one per main-inventory slot. */
-    public static final int MAX_SELL_BOX_LINES = 36;
+    /** The most lines one shipment may hold: one per main-inventory slot. */
+    public static final int MAX_SHIPMENT_LINES = ShipmentService.MAX_LINES;
 
-    /** One item in the Selling box: how many to sell, and the total the player was shown for them. */
-    public record SellLine(ResourceLocation item, int quantity, long quotedTotal) {
-        public static final StreamCodec<ByteBuf, SellLine> CODEC = StreamCodec.composite(
-                ResourceLocation.STREAM_CODEC, SellLine::item,
-                ByteBufCodecs.VAR_INT, SellLine::quantity,
-                ByteBufCodecs.VAR_LONG, SellLine::quotedTotal,
-                SellLine::new);
+    /** One item in the Shipping Bin: how many to sell, and the total the player was shown for them. */
+    public record ShipmentLine(ResourceLocation item, int quantity, long quotedTotal) {
+        public static final StreamCodec<ByteBuf, ShipmentLine> CODEC = StreamCodec.composite(
+                ResourceLocation.STREAM_CODEC, ShipmentLine::item,
+                ByteBufCodecs.VAR_INT, ShipmentLine::quantity,
+                ByteBufCodecs.VAR_LONG, ShipmentLine::quotedTotal,
+                ShipmentLine::new);
     }
 
     /**
-     * Client to server: sell everything in the Selling box. Each line is its own sale, priced as {@link TradeRequest}
-     * is; a line that fails leaves the others to go ahead. At most {@link #MAX_SELL_BOX_LINES} lines, one per item.
+     * Client to server: sell the Shipping Bin, all or nothing ({@link ShipmentService}). Each line must pay at least
+     * its {@code quotedTotal}. At most {@link #MAX_SHIPMENT_LINES} lines, one per item.
      */
-    public record SellBoxRequest(List<SellLine> lines) implements CustomPacketPayload {
-        public static final Type<SellBoxRequest> TYPE = payloadType("sell_box_request");
-        public static final StreamCodec<RegistryFriendlyByteBuf, SellBoxRequest> CODEC = StreamCodec.composite(
-                SellLine.CODEC.apply(ByteBufCodecs.list(MAX_SELL_BOX_LINES)), SellBoxRequest::lines,
-                SellBoxRequest::new);
+    public record ShipmentRequest(List<ShipmentLine> lines) implements CustomPacketPayload {
+        public static final Type<ShipmentRequest> TYPE = payloadType("shipment_request");
+        public static final StreamCodec<RegistryFriendlyByteBuf, ShipmentRequest> CODEC = StreamCodec.composite(
+                ShipmentLine.CODEC.apply(ByteBufCodecs.list(MAX_SHIPMENT_LINES)), ShipmentRequest::lines,
+                ShipmentRequest::new);
 
         @Override
-        public Type<SellBoxRequest> type() {
+        public Type<ShipmentRequest> type() {
             return TYPE;
         }
     }
 
-    /** How one line of the Selling box went: the result, and the quantity sold and total paid (or the new total). */
-    public record SellOutcomeLine(ResourceLocation item, MarketService.Result result, int quantity, long total) {
-        public static final StreamCodec<ByteBuf, SellOutcomeLine> CODEC = StreamCodec.composite(
-                ResourceLocation.STREAM_CODEC, SellOutcomeLine::item,
-                RESULT_CODEC, SellOutcomeLine::result,
-                ByteBufCodecs.VAR_INT, SellOutcomeLine::quantity,
-                ByteBufCodecs.VAR_LONG, SellOutcomeLine::total,
-                SellOutcomeLine::new);
-    }
+    private static final StreamCodec<ByteBuf, ShipmentService.LineOutcome> LINE_OUTCOME_CODEC = StreamCodec.composite(
+            ResourceLocation.STREAM_CODEC, ShipmentService.LineOutcome::item,
+            RESULT_CODEC, ShipmentService.LineOutcome::result,
+            ByteBufCodecs.VAR_INT, ShipmentService.LineOutcome::quantity,
+            ByteBufCodecs.VAR_LONG, ShipmentService.LineOutcome::total,
+            ShipmentService.LineOutcome::new);
 
-    /** Server to client: the outcome of the player's Selling box request, line by line in the request's order. */
-    public record SellBoxOutcome(List<SellOutcomeLine> lines) implements CustomPacketPayload {
-        public static final Type<SellBoxOutcome> TYPE = payloadType("sell_box_outcome");
-        public static final StreamCodec<RegistryFriendlyByteBuf, SellBoxOutcome> CODEC = StreamCodec.composite(
-                SellOutcomeLine.CODEC.apply(ByteBufCodecs.list(MAX_SELL_BOX_LINES)), SellBoxOutcome::lines,
-                SellBoxOutcome::new);
+    /** Server to client: how the player's shipment went ({@link ShipmentService.Outcome}). */
+    public record ShipmentOutcome(MarketService.Result result, long paid, List<ShipmentService.LineOutcome> lines)
+            implements CustomPacketPayload {
+        public static final Type<ShipmentOutcome> TYPE = payloadType("shipment_outcome");
+        public static final StreamCodec<RegistryFriendlyByteBuf, ShipmentOutcome> CODEC = StreamCodec.composite(
+                RESULT_CODEC, ShipmentOutcome::result,
+                ByteBufCodecs.VAR_LONG, ShipmentOutcome::paid,
+                LINE_OUTCOME_CODEC.apply(ByteBufCodecs.list(MAX_SHIPMENT_LINES)), ShipmentOutcome::lines,
+                ShipmentOutcome::new);
+
+        public static ShipmentOutcome of(ShipmentService.Outcome outcome) {
+            return new ShipmentOutcome(outcome.result(), outcome.paid(), outcome.lines());
+        }
+
+        public boolean ok() {
+            return result == MarketService.Result.OK;
+        }
 
         @Override
-        public Type<SellBoxOutcome> type() {
+        public Type<ShipmentOutcome> type() {
             return TYPE;
         }
+    }
+
+    /** Client to server: send me the market's recent-trades feed (the Browse tab asks while it shows it). */
+    public record FeedRequest() implements CustomPacketPayload {
+        public static final Type<FeedRequest> TYPE = payloadType("feed_request");
+        public static final StreamCodec<RegistryFriendlyByteBuf, FeedRequest> CODEC = StreamCodec.unit(new FeedRequest());
+
+        @Override
+        public Type<FeedRequest> type() {
+            return TYPE;
+        }
+    }
+
+    /** The most items one feed holds. */
+    public static final int MAX_FEED = 100;
+
+    /** An optional exact price on the wire. */
+    private static final StreamCodec<ByteBuf, java.util.Optional<BigDecimal>> OPTIONAL_DECIMAL_CODEC =
+            ByteBufCodecs.optional(DECIMAL_CODEC);
+
+    /**
+     * One item in the feed: the game minute it was last traded in, units bought and sold in the time the market keeps
+     * (four hours), and the average unit price of its last sale and last purchase. Counts only, never who traded.
+     */
+    public record FeedEntry(ResourceLocation item, long lastMinute, long bought, long sold,
+                            java.util.Optional<BigDecimal> lastSell, java.util.Optional<BigDecimal> lastBuy) {
+        public static final StreamCodec<ByteBuf, FeedEntry> CODEC = StreamCodec.composite(
+                ResourceLocation.STREAM_CODEC, FeedEntry::item,
+                ByteBufCodecs.VAR_LONG, FeedEntry::lastMinute,
+                ByteBufCodecs.VAR_LONG, FeedEntry::bought,
+                ByteBufCodecs.VAR_LONG, FeedEntry::sold,
+                OPTIONAL_DECIMAL_CODEC, FeedEntry::lastSell,
+                OPTIONAL_DECIMAL_CODEC, FeedEntry::lastBuy,
+                FeedEntry::new);
+    }
+
+    /**
+     * Server to client: the items most recently traded with the market that this player can see, most recent first,
+     * at most {@link #MAX_FEED}, with the server's game minute now.
+     */
+    public record Feed(long nowMinute, List<FeedEntry> entries) implements CustomPacketPayload {
+        public static final Type<Feed> TYPE = payloadType("feed");
+        public static final StreamCodec<RegistryFriendlyByteBuf, Feed> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_LONG, Feed::nowMinute,
+                FeedEntry.CODEC.apply(ByteBufCodecs.list(MAX_FEED)), Feed::entries,
+                Feed::new);
+
+        @Override
+        public Type<Feed> type() {
+            return TYPE;
+        }
+    }
+
+    /** The Browse tab's categories ({@code browse.categories}) and the creative tabs that stand in for them. */
+    public record Categories(List<String> categories, List<String> creativeTabFallback) {
+        /** Leaves out any entry too long to send (no valid one is), so the config can't make the market fail to send. */
+        public Categories {
+            categories = categories.stream().filter(c -> c.length() <= 256).limit(256).toList();
+            creativeTabFallback = creativeTabFallback.stream().filter(c -> c.length() <= 512).limit(1024).toList();
+        }
+
+        static final StreamCodec<ByteBuf, Categories> CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(256).apply(ByteBufCodecs.list(256)), Categories::categories,
+                ByteBufCodecs.stringUtf8(512).apply(ByteBufCodecs.list(1024)), Categories::creativeTabFallback,
+                Categories::new);
     }
 
     private static final StreamCodec<ByteBuf, List<Row>> ROWS_CODEC = Row.CODEC.apply(ByteBufCodecs.list());
 
     /**
      * Server to client: the whole catalog, sent on joining, when the screen opens and after the catalog changes, with
-     * the server's order limit so the screen can stop an oversized order before it is sent.
+     * the server's order limit so the screen can stop an oversized order before it is sent, the trade settings the
+     * screen follows, and the Browse tab's categories.
      */
-    public record Snapshot(List<Row> rows, int maxQuantity, boolean bulkSelling) implements CustomPacketPayload {
+    public record Snapshot(List<Row> rows, int maxQuantity, boolean bulkSelling, boolean partialPurchases,
+                           Categories categories) implements CustomPacketPayload {
         public static final Type<Snapshot> TYPE = payloadType("snapshot");
         public static final StreamCodec<RegistryFriendlyByteBuf, Snapshot> CODEC = StreamCodec.composite(
                 ROWS_CODEC, Snapshot::rows,
                 ByteBufCodecs.VAR_INT, Snapshot::maxQuantity,
                 ByteBufCodecs.BOOL, Snapshot::bulkSelling,
+                ByteBufCodecs.BOOL, Snapshot::partialPurchases,
+                Categories.CODEC, Snapshot::categories,
                 Snapshot::new);
 
         @Override
@@ -367,10 +445,12 @@ public final class MarketPayloads {
     }
 
     /**
-     * Server to client: an item's recent price factors, oldest first. Each point holds from its tick until the next;
+     * Server to client: an item's recent prices, oldest first: the price index and what the market paid and charged
+     * for the next unit (NaN for points saved before prices were kept). Each point holds from its tick until the next;
      * the last holds until {@code now}, the server's game time when this was sent.
      */
-    public record History(ResourceLocation item, long now, long[] ticks, float[] factors) implements CustomPacketPayload {
+    public record History(ResourceLocation item, long now, long[] ticks, float[] factors, double[] pays, double[] charges)
+            implements CustomPacketPayload {
         public static final Type<History> TYPE = payloadType("history");
         public static final StreamCodec<RegistryFriendlyByteBuf, History> CODEC = StreamCodec.of(
                 (buf, history) -> {
@@ -380,20 +460,33 @@ public final class MarketPayloads {
                     for (int i = 0; i < history.ticks().length; i++) {
                         buf.writeVarLong(history.ticks()[i]);
                         buf.writeFloat(history.factors()[i]);
+                        buf.writeDouble(history.pays()[i]);
+                        buf.writeDouble(history.charges()[i]);
                     }
                 },
                 buf -> {
                     ResourceLocation item = ResourceLocation.STREAM_CODEC.decode(buf);
                     long now = buf.readVarLong();
-                    int count = Math.min(buf.readVarInt(), 1024);
+                    int count = buf.readVarInt();
+                    if (count < 0 || count > 1024) {
+                        throw new IllegalArgumentException("Bad history length " + count);
+                    }
                     long[] ticks = new long[count];
                     float[] factors = new float[count];
+                    double[] pays = new double[count];
+                    double[] charges = new double[count];
                     for (int i = 0; i < count; i++) {
                         ticks[i] = buf.readVarLong();
                         factors[i] = buf.readFloat();
+                        pays[i] = buf.readDouble();
+                        charges[i] = buf.readDouble();
                     }
-                    return new History(item, now, ticks, factors);
+                    return new History(item, now, ticks, factors, pays, charges);
                 });
+
+        public int size() {
+            return ticks.length;
+        }
 
         @Override
         public Type<History> type() {

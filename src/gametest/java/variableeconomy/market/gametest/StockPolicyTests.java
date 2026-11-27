@@ -178,20 +178,21 @@ public final class StockPolicyTests {
     }
 
     @GameTest(template = EMPTY)
-    public static void bulkSellingOffRefusesTheSellingBox(GameTestHelper helper) {
+    public static void bulkSellingOffRefusesTheShippingBin(GameTestHelper helper) {
         if (!MarketConfig.SPEC.isLoaded()) {
             helper.succeed();
             return;
         }
         MarketFixture f = new MarketFixture(helper);
         f.give(new ItemStack(Items.IRON_INGOT, 2));
-        MarketPayloads.SellBoxRequest request = new MarketPayloads.SellBoxRequest(
-                List.of(new MarketPayloads.SellLine(key(Items.IRON_INGOT), 2, 0)));
+        MarketPayloads.ShipmentRequest request = new MarketPayloads.ShipmentRequest(
+                List.of(new MarketPayloads.ShipmentLine(key(Items.IRON_INGOT), 2, 0)));
         boolean before = MarketConfig.BULK_SELLING.get();
         MarketConfig.BULK_SELLING.set(false);
         try {
-            helper.assertTrue(MarketSync.sellBox(f.player, request).isEmpty(), "refused whole");
+            helper.assertValueEqual(MarketSync.shipment(f.player, request).result(), Result.SELL_DISABLED, "refused whole");
             helper.assertValueEqual(f.count(Items.IRON_INGOT), 2L, "nothing sold");
+            helper.assertFalse(MarketSync.catalogFor(f.player).bulkSelling(), "the screen is told, and greys out Sell all");
         } finally {
             MarketConfig.BULK_SELLING.set(before);
         }

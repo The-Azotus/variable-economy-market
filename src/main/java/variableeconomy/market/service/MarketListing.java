@@ -1,9 +1,11 @@
 package variableeconomy.market.service;
 
+import net.minecraft.resources.ResourceLocation;
 import variableeconomy.market.network.MarketPayloads;
 
 import java.util.Comparator;
 import java.util.function.Function;
+import java.util.function.ToLongFunction;
 
 /**
  * How the market screen sorts and filters its list. Display only: hiding an item changes nothing about whether it
@@ -15,7 +17,7 @@ public final class MarketListing {
     }
 
     public enum Sort {
-        NAME, CHEAPEST, BEST_PAYOUT, STOCK;
+        NAME, CHEAPEST, BEST_PAYOUT, STOCK, MOST_TRADED;
 
         public Sort next() {
             return values()[(ordinal() + 1) % values().length];
@@ -60,6 +62,15 @@ public final class MarketListing {
      * stocked (unlimited first). Items that can't be bought or sold go last in the price sorts; ties go by name.
      */
     public static Comparator<MarketPayloads.Row> order(Sort sort, Function<MarketPayloads.Row, String> name) {
+        return order(sort, name, item -> 0);
+    }
+
+    /**
+     * The list order, with {@code traded} giving each item's units bought and sold recently for "most traded" (the
+     * most first; ties by name).
+     */
+    public static Comparator<MarketPayloads.Row> order(Sort sort, Function<MarketPayloads.Row, String> name,
+                                                       ToLongFunction<ResourceLocation> traded) {
         Comparator<MarketPayloads.Row> byName = Comparator.comparing(name, String.CASE_INSENSITIVE_ORDER);
         return switch (sort) {
             case NAME -> byName;
@@ -70,6 +81,9 @@ public final class MarketListing {
                     .thenComparing(MarketPayloads.Row::exactSellPrice, Comparator.reverseOrder())
                     .thenComparing(byName);
             case STOCK -> Comparator.comparingLong((MarketPayloads.Row row) -> row.stock().orElse(Long.MAX_VALUE))
+                    .reversed()
+                    .thenComparing(byName);
+            case MOST_TRADED -> Comparator.comparingLong((MarketPayloads.Row row) -> traded.applyAsLong(row.item()))
                     .reversed()
                     .thenComparing(byName);
         };

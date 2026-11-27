@@ -24,8 +24,11 @@ import java.util.Map;
  */
 public final class MarketStockData extends SavedData {
     public static final String ID = "variable_economy_market";
-    /** 5 keeps each item's pricing provider state instead of a price factor; format 4's factors load as price_factor states. */
-    private static final int FORMAT_VERSION = 5;
+    /**
+     * 5 keeps each item's pricing provider state instead of a price factor; format 4's factors load as price_factor
+     * states. 6 adds the next unit's payout and charge to each history point; points from before have none.
+     */
+    private static final int FORMAT_VERSION = 6;
     private static final SavedData.Factory<MarketStockData> FACTORY =
             new SavedData.Factory<>(MarketStockData::new, MarketStockData::fromTag, null);
     /** Most points kept per item. At one point per recovery interval that is about an hour at the default. */
@@ -53,12 +56,29 @@ public final class MarketStockData extends SavedData {
     private final Map<ResourceLocation, Totals> itemTotals = new HashMap<>();
 
     /**
-     * Recent factor values for one item, oldest first, at most {@link #HISTORY_CAP}. Each point is the factor from
-     * that game tick until the next point; the last one holds until now.
+     * Recent prices for one item, oldest first, at most {@link #HISTORY_CAP}. Each point holds from that game tick
+     * until the next point; the last one holds until now. {@code factors} is the price index (1.0 normal); {@code pays}
+     * and {@code charges} are what the market paid and charged for the next unit, NaN for points saved before they
+     * were kept.
      */
-    public record History(long[] ticks, float[] factors) {
+    public record History(long[] ticks, float[] factors, double[] pays, double[] charges) {
+        /** Points without prices. */
+        public History(long[] ticks, float[] factors) {
+            this(ticks, factors, nans(ticks.length), nans(ticks.length));
+        }
+
         public int size() {
             return ticks.length;
+        }
+
+        static double[] nans(int n) {
+            double[] values = new double[n];
+            Arrays.fill(values, Double.NaN);
+            return values;
+        }
+
+        History copy() {
+            return new History(ticks.clone(), factors.clone(), pays.clone(), charges.clone());
         }
     }
 
@@ -270,49 +290,56 @@ public final class MarketStockData extends SavedData {
         return count;
     }
 
-    /**
-     * Adds a history point, keeping at most one per recovery interval: a newer value in the same interval replaces the
-     * last point, and an unchanged value adds nothing. Items that never left 1.0 keep no history at all.
-     */
+    /** Adds a history point without prices; see {@link #recordHistory(ResourceLocation, double, double, double, long, int)}. */
     public void recordHistory(ResourceLocation item, double factor, long now, int intervalTicks) {
+        recordHistory(item, factor, Double.NaN, Double.NaN, now, intervalTicks);
+    }
+
+    /**
+     * Adds a history point: the price index and the next unit's payout and charge. At most one point is kept per
+     * recovery interval: a newer point in the same interval replaces the last one, and an unchanged point adds
+     * nothing. An item keeps no history until its index first leaves 1.0.
+     */
+    public void recordHistory(ResourceLocation item, double factor, double pays, double charges, long now, int intervalTicks) {
         History old = history.get(item);
         float value = (float) factor;
         if (old == null) {
             if (factor == 1.0) {
                 return;
             }
-            history.put(item, new History(new long[] {now}, new float[] {value}));
+            history.put(item, new History(new long[] {now}, new float[] {value}, new double[] {pays}, new double[] {charges}));
             setDirty();
             return;
         }
         int last = old.size() - 1;
-        if (old.factors()[last] == value) {
+        if (old.factors()[last] == value && Double.compare(old.pays()[last], pays) == 0
+                && Double.compare(old.charges()[last], charges) == 0) {
             return;
         }
-        long[] ticks;
-        float[] values;
+        History next;
         if (Math.floorDiv(old.ticks()[last], intervalTicks) == Math.floorDiv(now, intervalTicks)) {
-            ticks = old.ticks().clone();
-            values = old.factors().clone();
-            ticks[last] = now;
-            values[last] = value;
+            next = old.copy();
         } else {
             int keep = Math.min(old.size(), HISTORY_CAP - 1);
-            ticks = new long[keep + 1];
-            values = new float[keep + 1];
-            System.arraycopy(old.ticks(), old.size() - keep, ticks, 0, keep);
-            System.arraycopy(old.factors(), old.size() - keep, values, 0, keep);
-            ticks[keep] = now;
-            values[keep] = value;
+            next = new History(new long[keep + 1], new float[keep + 1], new double[keep + 1], new double[keep + 1]);
+            System.arraycopy(old.ticks(), old.size() - keep, next.ticks(), 0, keep);
+            System.arraycopy(old.factors(), old.size() - keep, next.factors(), 0, keep);
+            System.arraycopy(old.pays(), old.size() - keep, next.pays(), 0, keep);
+            System.arraycopy(old.charges(), old.size() - keep, next.charges(), 0, keep);
+            last = keep;
         }
-        history.put(item, new History(ticks, values));
+        next.ticks()[last] = now;
+        next.factors()[last] = value;
+        next.pays()[last] = pays;
+        next.charges()[last] = charges;
+        history.put(item, next);
         setDirty();
     }
 
     /** A copy of an item's history, or an empty one. */
     public History history(ResourceLocation item) {
         History stored = history.get(item);
-        return stored == null ? new History(new long[0], new float[0]) : new History(stored.ticks().clone(), stored.factors().clone());
+        return stored == null ? new History(new long[0], new float[0]) : stored.copy();
     }
 
     /** Every item's history. A changed history is always a new {@link History} object, so identity shows change. */
@@ -436,13 +463,24 @@ public final class MarketStockData extends SavedData {
             CompoundTag entry = historyTag.getCompound(key);
             long[] ticks = entry.getLongArray("t");
             int[] bits = entry.getIntArray("s");
+            // Absent before format 6: those points have no prices.
+            long[] pays = entry.getLongArray("p");
+            long[] charges = entry.getLongArray("c");
+            boolean priced = pays.length == ticks.length && charges.length == ticks.length;
             if (id != null && ticks.length == bits.length && ticks.length > 0) {
                 int keep = Math.min(ticks.length, HISTORY_CAP);
+                int from = ticks.length - keep;
                 float[] values = new float[keep];
+                double[] payValues = History.nans(keep);
+                double[] chargeValues = History.nans(keep);
                 for (int i = 0; i < keep; i++) {
-                    values[i] = Float.intBitsToFloat(bits[ticks.length - keep + i]);
+                    values[i] = Float.intBitsToFloat(bits[from + i]);
+                    if (priced) {
+                        payValues[i] = Double.longBitsToDouble(pays[from + i]);
+                        chargeValues[i] = Double.longBitsToDouble(charges[from + i]);
+                    }
                 }
-                data.history.put(id, new History(Arrays.copyOfRange(ticks, ticks.length - keep, ticks.length), values));
+                data.history.put(id, new History(Arrays.copyOfRange(ticks, from, ticks.length), values, payValues, chargeValues));
             }
         }
         // Absent before format 4: counting starts from zero.
@@ -484,6 +522,14 @@ public final class MarketStockData extends SavedData {
                 bits[i] = Float.floatToIntBits(points.factors()[i]);
             }
             entry.putIntArray("s", bits);
+            long[] pays = new long[points.size()];
+            long[] charges = new long[points.size()];
+            for (int i = 0; i < pays.length; i++) {
+                pays[i] = Double.doubleToLongBits(points.pays()[i]);
+                charges[i] = Double.doubleToLongBits(points.charges()[i]);
+            }
+            entry.putLongArray("p", pays);
+            entry.putLongArray("c", charges);
             historyTag.put(id.toString(), entry);
         });
         tag.put("history", historyTag);

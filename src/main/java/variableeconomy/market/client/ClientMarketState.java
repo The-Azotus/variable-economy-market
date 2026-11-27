@@ -10,6 +10,7 @@ import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -32,6 +33,11 @@ public final class ClientMarketState {
     private static MarketPayloads.PlayerState player = emptyPlayer();
     private static int maxQuantity = DEFAULT_MAX_QUANTITY;
     private static boolean bulkSelling = true;
+    private static boolean partialPurchases;
+    private static MarketPayloads.Categories categories = new MarketPayloads.Categories(List.of(), List.of());
+    /** The market's recent-trades feed, once the screen has asked for it. */
+    @Nullable
+    private static MarketPayloads.Feed feed;
     private static Component status = Component.empty();
     private static boolean statusIsError;
     private static int version;
@@ -40,9 +46,9 @@ public final class ClientMarketState {
     /** The last trade request sent, so a "price changed" reply can show the old total next to the new one. */
     @Nullable
     private static MarketPayloads.TradeRequest lastRequest;
-    /** The Selling box's last answer, until the screen takes it. */
+    /** The Shipping Bin's last answer, until the screen takes it. */
     @Nullable
-    private static MarketPayloads.SellBoxOutcome sellBoxOutcome;
+    private static MarketPayloads.ShipmentOutcome shipmentOutcome;
     /** This player's recent trades, once the screen has asked for them. */
     @Nullable
     private static MarketPayloads.Trades trades;
@@ -61,6 +67,8 @@ public final class ClientMarketState {
         snapshot.rows().forEach(row -> rows.put(row.item(), row));
         maxQuantity = snapshot.maxQuantity();
         bulkSelling = snapshot.bulkSelling();
+        partialPurchases = snapshot.partialPurchases();
+        categories = snapshot.categories();
         MarketModule.LOGGER.debug("Market snapshot: {} rows, order limit {}", rows.size(), maxQuantity);
         version++;
     }
@@ -158,40 +166,78 @@ public final class ClientMarketState {
         version++;
     }
 
-    /** The answer to a Selling box sale: a summary on the status line; the screen takes the lines for the box. */
-    public static void applySellBoxOutcome(MarketPayloads.SellBoxOutcome outcome) {
-        MarketModule.LOGGER.debug("Market sell box outcome: {}", outcome);
-        sellBoxOutcome = outcome;
-        long items = 0;
-        long total = 0;
-        int stayed = 0;
-        for (MarketPayloads.SellOutcomeLine line : outcome.lines()) {
-            if (line.result() == MarketService.Result.OK) {
-                items += line.quantity();
-                total += line.total();
-            } else {
-                stayed++;
+    /**
+     * The answer to a Shipping Bin sale: a summary on the status line; the screen takes the whole answer for the bin.
+     */
+    public static void applyShipmentOutcome(MarketPayloads.ShipmentOutcome outcome) {
+        MarketModule.LOGGER.debug("Market shipment outcome: {}", outcome);
+        shipmentOutcome = outcome;
+        if (outcome.ok()) {
+            long items = 0;
+            int leftOut = 0;
+            for (variableeconomy.market.service.ShipmentService.LineOutcome line : outcome.lines()) {
+                if (line.result() == MarketService.Result.OK) {
+                    items += line.quantity();
+                } else {
+                    leftOut++;
+                }
             }
-        }
-        String paid = PriceFormat.amount(total);
-        if (stayed == 0) {
-            status = Component.translatable("screen.variable_economy_market.sell_box.sold", PriceFormat.amount(items), PriceFormat.money(paid));
-        } else if (items > 0) {
-            status = Component.translatable("screen.variable_economy_market.sell_box.sold_some", PriceFormat.amount(items),
-                    PriceFormat.money(paid), stayed);
+            status = leftOut == 0
+                    ? Component.translatable("screen.variable_economy_market.bin.sold", PriceFormat.amount(items),
+                            PriceFormat.money(PriceFormat.amount(outcome.paid())))
+                    : Component.translatable("screen.variable_economy_market.bin.sold_some", PriceFormat.amount(items),
+                            PriceFormat.money(PriceFormat.amount(outcome.paid())), leftOut);
+            statusIsError = false;
         } else {
-            status = Component.translatable("screen.variable_economy_market.sell_box.sold_none");
+            status = outcome.result() == MarketService.Result.PRICE_CHANGED
+                    ? Component.translatable("screen.variable_economy_market.bin.price_changed")
+                    : Component.translatable("screen.variable_economy_market.bin.refused",
+                            Component.translatable("screen.variable_economy_market.result." + outcome.result().name().toLowerCase(Locale.ROOT)));
+            statusIsError = true;
         }
-        statusIsError = stayed > 0;
         version++;
     }
 
-    /** The Selling box's last answer, once; null if there is none waiting. */
+    /** The Shipping Bin's last answer, once; null if there is none waiting. */
     @Nullable
-    public static MarketPayloads.SellBoxOutcome takeSellBoxOutcome() {
-        MarketPayloads.SellBoxOutcome outcome = sellBoxOutcome;
-        sellBoxOutcome = null;
+    public static MarketPayloads.ShipmentOutcome takeShipmentOutcome() {
+        MarketPayloads.ShipmentOutcome outcome = shipmentOutcome;
+        shipmentOutcome = null;
         return outcome;
+    }
+
+    public static void applyFeed(MarketPayloads.Feed received) {
+        feed = received;
+        version++;
+    }
+
+    /** The market's recent-trades feed, or null until it's been received. */
+    @Nullable
+    public static MarketPayloads.Feed feed() {
+        return feed;
+    }
+
+    /** Units of an item bought and sold in the feed's window (four hours); 0 if it isn't in the feed. */
+    public static long traded(ResourceLocation item) {
+        MarketPayloads.Feed received = feed;
+        if (received == null) {
+            return 0;
+        }
+        for (MarketPayloads.FeedEntry entry : received.entries()) {
+            if (entry.item().equals(item)) {
+                return entry.bought() + entry.sold();
+            }
+        }
+        return 0;
+    }
+
+    /** The feed's line for an item, if it's in the feed. */
+    public static java.util.Optional<MarketPayloads.FeedEntry> feedEntry(ResourceLocation item) {
+        MarketPayloads.Feed received = feed;
+        if (received == null) {
+            return java.util.Optional.empty();
+        }
+        return received.entries().stream().filter(e -> e.item().equals(item)).findFirst();
     }
 
     /** A message from the screen itself on the status line. */
@@ -218,8 +264,9 @@ public final class ClientMarketState {
         history = null;
         player = emptyPlayer();
         lastRequest = null;
-        sellBoxOutcome = null;
+        shipmentOutcome = null;
         trades = null;
+        feed = null;
         status = Component.empty();
         statusIsError = false;
         version++;
@@ -233,6 +280,8 @@ public final class ClientMarketState {
         pendingQuotes.clear();
         maxQuantity = DEFAULT_MAX_QUANTITY;
         bulkSelling = true;
+        partialPurchases = false;
+        categories = new MarketPayloads.Categories(List.of(), List.of());
     }
 
     public static Map<ResourceLocation, MarketPayloads.Row> rows() {
@@ -258,9 +307,19 @@ public final class ClientMarketState {
         return player.balance() >= total;
     }
 
-    /** Whether the server lets players sell the Selling box (its {@code bulk_selling}). */
+    /** Whether the server lets players sell the Shipping Bin (its {@code bulk_selling}). */
     public static boolean bulkSelling() {
         return bulkSelling;
+    }
+
+    /** Whether a purchase above the stock buys what there is (the server's {@code partial_purchases}). */
+    public static boolean partialPurchases() {
+        return partialPurchases;
+    }
+
+    /** The screen's categories, as the server last sent them. */
+    public static MarketPayloads.Categories categories() {
+        return categories;
     }
 
     /** The server's limit on one order's quantity. */

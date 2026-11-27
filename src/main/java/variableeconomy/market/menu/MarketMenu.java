@@ -28,7 +28,7 @@ import variableeconomy.market.block.MarketBlocks;
  * player to use commands.
  * <p>
  * It holds the player's 36 main-inventory slots (hotbar first) only so that vanilla keeps the client's copy of the
- * inventory in sync while the screen is open; the Selling box draws them. The slots can't be clicked: nothing can be
+ * inventory in sync while the screen is open; the Shipping Bin draws them. The slots can't be clicked: nothing can be
  * picked up from or put into them, and {@link #clicked} ignores every click, so a forged click changes nothing.
  */
 public final class MarketMenu extends AbstractContainerMenu {
@@ -104,7 +104,7 @@ public final class MarketMenu extends AbstractContainerMenu {
         return ItemStack.EMPTY;
     }
 
-    /** Every click is ignored: the slots are only shown, and the Selling box is the client's marking, not a container. */
+    /** Every click is ignored: the slots are only shown, and the Shipping Bin is the client's marking, not a container. */
     @Override
     public void clicked(int slotId, int button, ClickType clickType, Player player) {
     }

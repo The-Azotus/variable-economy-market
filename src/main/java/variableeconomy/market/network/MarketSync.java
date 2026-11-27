@@ -18,7 +18,9 @@ import variableeconomy.market.data.MarketStockData;
 import variableeconomy.market.stock.StockLedger;
 import variableeconomy.market.pricing.PricingEngine;
 import variableeconomy.market.api.pricing.PricingException;
+import variableeconomy.market.data.MarketActivity;
 import variableeconomy.market.data.TradeHistory;
+import variableeconomy.market.service.ShipmentService;
 import variableeconomy.market.menu.MarketMenu;
 import variableeconomy.market.service.MarketService;
 
@@ -220,24 +222,19 @@ public final class MarketSync {
         sendPlayerState(player);
     }
 
-    /** Sells the Selling box for a player whose market screen is open (see {@link #sellBox}), then answers them. */
-    public static void handleSellBox(MarketPayloads.SellBoxRequest request, ServerPlayer player) {
+    /** Sells the Shipping Bin for a player whose market screen is open, all or nothing, then answers them. */
+    public static void handleShipment(MarketPayloads.ShipmentRequest request, ServerPlayer player) {
         if (!viewing(player)) {
             return;
         }
-        List<MarketPayloads.SellOutcomeLine> outcomes = sellBox(player, request);
-        if (outcomes.isEmpty()) {
-            return;
-        }
-        PacketDistributor.sendToPlayer(player, new MarketPayloads.SellBoxOutcome(outcomes));
-        boolean anySold = false;
-        for (MarketPayloads.SellOutcomeLine line : outcomes) {
+        ShipmentService.Outcome outcome = shipment(player, request);
+        PacketDistributor.sendToPlayer(player, MarketPayloads.ShipmentOutcome.of(outcome));
+        for (ShipmentService.LineOutcome line : outcome.lines()) {
             Optional<Item> item = BuiltInRegistries.ITEM.getOptional(line.item());
             if (item.isEmpty()) {
                 continue;
             }
-            if (line.result() == MarketService.Result.OK) {
-                anySold = true;
+            if (outcome.ok() && line.result() == MarketService.Result.OK) {
                 broadcastRow(player.server, item.get());
             } else if (!CoreApi.itemGate().isLocked(player, item.get())) {
                 // As for a single trade: the client's view of a refused item is probably stale, so refresh its row.
@@ -245,37 +242,47 @@ public final class MarketSync {
                         PacketDistributor.sendToPlayer(player, new MarketPayloads.RowUpdate(List.of(row))));
             }
         }
-        if (anySold) {
+        if (outcome.ok()) {
             sendTrades(player);
         }
         sendPlayerState(player);
     }
 
-    /**
-     * Sells the lines of a Selling box request, each as its own sale at the current price, as long as that pays at
-     * least what the player was shown. A line that fails (price dropped, items gone) changes nothing, and the others
-     * still go ahead. Returns one outcome per line, in order; empty if the request is refused whole: no lines, too
-     * many, one item twice, or the server's {@code bulk_selling} off, none of which the screen sends.
-     */
-    public static List<MarketPayloads.SellOutcomeLine> sellBox(ServerPlayer player, MarketPayloads.SellBoxRequest request) {
-        if (!MarketSettings.bulkSelling() || request.lines().isEmpty() || request.lines().size() > MarketPayloads.MAX_SELL_BOX_LINES) {
-            return List.of();
+    /** A Shipping Bin request sold through {@link ShipmentService}. */
+    public static ShipmentService.Outcome shipment(ServerPlayer player, MarketPayloads.ShipmentRequest request) {
+        List<ShipmentService.Line> lines = request.lines().stream()
+                .map(line -> new ShipmentService.Line(line.item(), line.quantity(), line.quotedTotal()))
+                .toList();
+        return ShipmentService.sell(player, lines);
+    }
+
+    /** Answers a feed request from an open market screen. */
+    static void handleFeedRequest(ServerPlayer player) {
+        if (viewing(player)) {
+            PacketDistributor.sendToPlayer(player, feed(player));
         }
-        Set<ResourceLocation> seen = new HashSet<>();
-        for (MarketPayloads.SellLine line : request.lines()) {
-            if (!seen.add(line.item())) {
-                return List.of();
+    }
+
+    /**
+     * The items most recently traded with the market, as {@code player} may see them: listed, and not locked for
+     * them. Counts and prices only; who traded is never kept.
+     */
+    public static MarketPayloads.Feed feed(ServerPlayer player) {
+        long now = MarketStockData.now(player.server);
+        List<MarketPayloads.FeedEntry> entries = new ArrayList<>();
+        // Ask for more than fit, since some may be hidden from this player.
+        for (MarketActivity.Recent recent : MarketActivity.get(player.server).recent(now, MarketPayloads.MAX_FEED * 4)) {
+            Optional<Item> item = BuiltInRegistries.ITEM.getOptional(recent.item());
+            if (item.isEmpty() || MarketCatalog.INSTANCE.get(item.get()).isEmpty() || CoreApi.itemGate().isLocked(player, item.get())) {
+                continue;
+            }
+            entries.add(new MarketPayloads.FeedEntry(recent.item(), recent.lastMinute(), recent.bought(), recent.sold(),
+                    Optional.ofNullable(recent.lastSell()), Optional.ofNullable(recent.lastBuy())));
+            if (entries.size() >= MarketPayloads.MAX_FEED) {
+                break;
             }
         }
-        List<MarketPayloads.SellOutcomeLine> outcomes = new ArrayList<>();
-        for (MarketPayloads.SellLine line : request.lines()) {
-            Optional<Item> item = BuiltInRegistries.ITEM.getOptional(line.item());
-            MarketService.TradeResult result = item.isEmpty()
-                    ? new MarketService.TradeResult(MarketService.Result.NOT_LISTED, 0, 0, 0)
-                    : MarketService.trySell(player, item.get(), line.quantity(), MarketService.Expected.orBetter(line.quotedTotal()));
-            outcomes.add(new MarketPayloads.SellOutcomeLine(line.item(), result.result(), result.quantity(), result.total()));
-        }
-        return outcomes;
+        return new MarketPayloads.Feed(MarketActivity.minute(now), entries);
     }
 
     static void handleTradesRequest(ServerPlayer player) {
@@ -300,7 +307,7 @@ public final class MarketSync {
         }
         MarketStockData.History history = MarketStockData.get(player.server).history(request.item());
         PacketDistributor.sendToPlayer(player, new MarketPayloads.History(request.item(), MarketStockData.now(player.server),
-                history.ticks(), history.factors()));
+                history.ticks(), history.factors(), history.pays(), history.charges()));
     }
 
     // ---- What is sent ----------------------------------------------------------------------------------------
@@ -318,7 +325,9 @@ public final class MarketSync {
                 row(server, entry.item()).ifPresent(rows::add);
             }
         }
-        return new MarketPayloads.Snapshot(rows, MarketSettings.maxQuantityPerRequest(), MarketSettings.bulkSelling());
+        return new MarketPayloads.Snapshot(rows, MarketSettings.maxQuantityPerRequest(), MarketSettings.bulkSelling(),
+                MarketSettings.partialPurchases(),
+                new MarketPayloads.Categories(MarketSettings.categories(), MarketSettings.creativeTabFallback()));
     }
 
     private static Optional<MarketPayloads.Row> row(MinecraftServer server, Item item) {
