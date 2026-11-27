@@ -66,6 +66,24 @@ public final class MarketDiagnostics {
             PriceModel.Inputs inputs = PricingEngine.inputs(entry);
             PricingEngine.arbitrageRisk(entry).ifPresent(reason -> findings.add(new Finding(Severity.WARNING,
                     id + ": a round trip can make a profit (" + reason + ")")));
+            PricingEngine.missingProvider(entry).ifPresent(missing -> findings.add(new Finding(Severity.WARNING,
+                    id + " names the pricing provider " + missing + ", which isn't installed: it is priced with "
+                            + variableeconomy.market.pricing.Providers.shortName(PricingEngine.fallbackProvider().id())
+                            + " until it is (its saved state is kept)")));
+            try {
+                PricingEngine.Priced priced = PricingEngine.at(market, null, entry, now);
+                if (entry.canBuy() && entry.minPrice().isEmpty() && PricingEngine.providerBound(priced).isEmpty()) {
+                    findings.add(new Finding(Severity.NOTE, id + "'s pricing gives no lowest price, so add-ons that pay for "
+                            + "items (such as contracts) value it at 0; set min_price to give it one"));
+                }
+                if (entry.canBuy() && PricingEngine.explain(priced).applied().contains(PricingEngine.CHARGE_RAISED)) {
+                    findings.add(new Finding(Severity.WARNING, id + "'s pricing pays more for a unit than it charges, so the "
+                            + "charge is raised to the payout: check its buy and sell prices (a formula's buy_formula is what "
+                            + "players pay, sell_formula what they get)"));
+                }
+            } catch (variableeconomy.market.api.pricing.PricingException e) {
+                // The round-trip check above already reports a provider that fails.
+            }
             if (!entry.unlimitedStock() && entry.canBuy() && !entry.canSell() && market.getStock(id) == 0) {
                 findings.add(new Finding(Severity.WARNING, id + " can never be bought: the market doesn't buy it, so its stock "
                         + "stays at 0 unless an admin sets it (start_stock or /market admin setstock)"));

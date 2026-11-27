@@ -1,11 +1,13 @@
 package variableeconomy.market.pricing.providers;
 
-import net.minecraft.resources.ResourceLocation;
-import variableeconomy.market.pricing.PricingContext;
-import variableeconomy.market.pricing.PricingProvider;
-import variableeconomy.market.pricing.ProviderState;
+import variableeconomy.market.api.pricing.PricingApi;
+import variableeconomy.market.api.pricing.PricingContext;
+import variableeconomy.market.api.pricing.ProviderInfo;
+import variableeconomy.market.pricing.EngineContext;
+import variableeconomy.market.api.pricing.PricingProvider;
+import variableeconomy.market.api.pricing.ProviderState;
 import variableeconomy.market.pricing.Providers;
-import variableeconomy.market.pricing.UnitPrices;
+import variableeconomy.market.api.pricing.UnitPrices;
 import variableeconomy.market.service.MarketService;
 import variableeconomy.market.service.PriceModel;
 
@@ -20,14 +22,19 @@ import java.util.Optional;
  * {@code min_buy_markup}.
  */
 public final class PriceFactorProvider implements PricingProvider {
-    private static final ResourceLocation ID = Providers.id("price_factor");
+    private static final ProviderInfo INFO = ProviderInfo.of(Providers.id("price_factor"), "Price factor",
+            "supply and demand: sales lower a factor, purchases raise it, and it recovers toward normal", PricingApi.VERSION);
     /** The state's one number. */
     public static final String S = "s";
     private static final ProviderState REST = ProviderState.of(S, 1.0);
 
     @Override
-    public ResourceLocation id() {
-        return ID;
+    public ProviderInfo info() {
+        return INFO;
+    }
+
+    private static PriceModel.Inputs in(PricingContext ctx) {
+        return EngineContext.of(ctx).inputs();
     }
 
     private static double s(ProviderState state) {
@@ -37,22 +44,22 @@ public final class PriceFactorProvider implements PricingProvider {
     @Override
     public UnitPrices price(PricingContext ctx, ProviderState state) {
         double factor = s(state);
-        return UnitPrices.of(PriceModel.exactUnitSellPrice(ctx.inputs(), factor), PriceModel.exactUnitBuyPrice(ctx.inputs(), factor));
+        return UnitPrices.of(PriceModel.exactUnitSellPrice(in(ctx), factor), PriceModel.exactUnitBuyPrice(in(ctx), factor));
     }
 
     @Override
     public ProviderState afterSale(PricingContext ctx, ProviderState state) {
-        return ProviderState.of(S, PriceModel.afterSale(ctx.inputs(), s(state)));
+        return ProviderState.of(S, PriceModel.afterSale(in(ctx), s(state)));
     }
 
     @Override
     public ProviderState afterPurchase(PricingContext ctx, ProviderState state) {
-        return ProviderState.of(S, PriceModel.afterPurchase(ctx.inputs(), s(state)));
+        return ProviderState.of(S, PriceModel.afterPurchase(in(ctx), s(state)));
     }
 
     @Override
     public ProviderState recover(PricingContext ctx, ProviderState state, long steps) {
-        return ProviderState.of(S, PriceModel.recoveredSteps(s(state), steps, ctx.inputs().recovery()));
+        return ProviderState.of(S, PriceModel.recoveredSteps(s(state), steps, ctx.recovery()));
     }
 
     @Override
@@ -63,12 +70,12 @@ public final class PriceFactorProvider implements PricingProvider {
     /** Unlimited items never trade above 1.0, and fixed ones always at it. */
     @Override
     public ProviderState start(PricingContext ctx, ProviderState stored) {
-        return ProviderState.of(S, PriceModel.effectiveFactor(ctx.inputs(), s(stored)));
+        return ProviderState.of(S, PriceModel.effectiveFactor(in(ctx), s(stored)));
     }
 
     @Override
     public Optional<BigDecimal> lowestCharge(PricingContext ctx, ProviderState state) {
-        return MarketService.lowestUnitBuyPrice(ctx.entry(), ctx.inputs(), s(state));
+        return MarketService.lowestUnitBuyPrice(EngineContext.of(ctx).entry(), in(ctx), s(state));
     }
 
     @Override

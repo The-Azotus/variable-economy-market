@@ -18,14 +18,16 @@ import variableeconomy.market.data.MarketBackup;
 import variableeconomy.market.data.MarketStockData;
 import variableeconomy.market.network.MarketPayloads;
 import variableeconomy.market.network.MarketSync;
-import variableeconomy.market.pricing.PricingContext;
+import variableeconomy.market.api.pricing.PricingApi;
+import variableeconomy.market.api.pricing.PricingContext;
+import variableeconomy.market.api.pricing.ProviderInfo;
 import variableeconomy.market.pricing.PricingEngine;
-import variableeconomy.market.pricing.PricingProvider;
+import variableeconomy.market.api.pricing.PricingProvider;
 import variableeconomy.market.pricing.PricingSpec;
-import variableeconomy.market.pricing.ProviderState;
+import variableeconomy.market.api.pricing.ProviderState;
 import variableeconomy.market.pricing.Providers;
 import variableeconomy.market.pricing.RoundTrips;
-import variableeconomy.market.pricing.UnitPrices;
+import variableeconomy.market.api.pricing.UnitPrices;
 import variableeconomy.market.service.MarketService;
 import variableeconomy.market.service.MarketService.Result;
 import variableeconomy.market.service.PriceModel;
@@ -154,7 +156,7 @@ public final class PricingProviderTests {
             helper.assertValueEqual(f.market.price(key(Items.IRON_INGOT)), Optional.empty(), "back at rest, nothing is stored");
             PricingContext ctx = PricingEngine.simulated(entry, ProviderState.EMPTY, OptionalLong.empty()).context();
             helper.assertValueEqual(Providers.SUPPLY_DEMAND.recover(ctx, ProviderState.of("v", 40.0), 1).get("v", 0),
-                    40.0 * (1 - ctx.inputs().recovery()), "demand fades by recovery each step");
+                    40.0 * (1 - ctx.recovery()), "demand fades by recovery each step");
         });
         helper.succeed();
     }
@@ -182,6 +184,11 @@ public final class PricingProviderTests {
 
     /** A provider for tests that answers whatever {@code price} says. */
     private record TestProvider(ResourceLocation id, java.util.function.Supplier<UnitPrices> price, boolean moves) implements PricingProvider {
+        @Override
+        public ProviderInfo info() {
+            return ProviderInfo.of(id, "Test", "a provider for tests", PricingApi.VERSION);
+        }
+
         @Override
         public UnitPrices price(PricingContext ctx, ProviderState state) {
             return price.get();
@@ -256,8 +263,8 @@ public final class PricingProviderTests {
         // and buying them back is then cheaper than the sale paid.
         PricingProvider provider = new PricingProvider() {
             @Override
-            public ResourceLocation id() {
-                return rl("backwards");
+            public ProviderInfo info() {
+                return ProviderInfo.of(rl("backwards"), "Backwards", "prices a purchase at the state before it", PricingApi.VERSION);
             }
 
             @Override

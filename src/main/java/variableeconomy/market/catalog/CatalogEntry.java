@@ -8,15 +8,17 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import variableeconomy.core.api.CoreApi;
 import variableeconomy.market.MarketSettings;
-import variableeconomy.market.pricing.PricingProvider;
+import variableeconomy.market.api.pricing.PricingProvider;
+import variableeconomy.market.pricing.PricingEngine;
 import variableeconomy.market.pricing.PricingSpec;
-import variableeconomy.market.pricing.ProviderParam;
+import variableeconomy.market.api.pricing.ProviderParam;
 import variableeconomy.market.pricing.Providers;
 import variableeconomy.market.stock.Overflow;
 import variableeconomy.market.stock.StockPolicy;
 import variableeconomy.market.stock.StockRules;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -183,32 +185,57 @@ public record CatalogEntry(Item item, ResourceLocation itemId, int basePrice, do
                 stock, itemClass, pricing.result().orElseThrow(), minPrice, maxPrice));
     }
 
-    /** A {@code pricing} object checked against its provider: a known provider, and only its settings, in range. */
+    /**
+     * A {@code pricing} object checked against its provider: only its settings, of the right kind and in range, and
+     * whatever the provider checks itself. A name in the market's namespace that isn't one of its providers is a
+     * mistake and refused; another mod's provider that isn't installed is kept as written (its settings unchecked), and
+     * the engine prices the item with the server's default provider until it is ({@link PricingEngine#providerFor}).
+     */
     static DataResult<PricingSpec> pricing(JsonObject json) {
         String name = json.get("provider").getAsString();
-        Optional<PricingProvider> provider = Providers.parseId(name).flatMap(Providers::get);
-        if (provider.isEmpty()) {
-            return DataResult.error(() -> "pricing names an unknown provider \"" + name + "\" (known: "
-                    + String.join(", ", Providers.all().keySet().stream().map(Providers::shortName).toList()) + ")");
+        Optional<ResourceLocation> id = Providers.parseId(name);
+        if (id.isEmpty()) {
+            return DataResult.error(() -> "pricing names \"" + name + "\", which isn't a valid provider ID");
         }
+        Optional<PricingProvider> provider = Providers.get(id.get());
         JsonObject params = new JsonObject();
-        for (Map.Entry<String, JsonElement> field : json.entrySet()) {
-            if (field.getKey().equals("provider")) {
-                continue;
+        json.entrySet().stream().filter(field -> !field.getKey().equals("provider"))
+                .forEach(field -> params.add(field.getKey(), field.getValue().deepCopy()));
+        if (provider.isEmpty()) {
+            if (id.get().getNamespace().equals(variableeconomy.market.MarketModule.MOD_ID)) {
+                return DataResult.error(() -> "pricing names an unknown provider \"" + name + "\" (known: "
+                        + String.join(", ", Providers.all().keySet().stream().map(Providers::shortName).toList()) + ")");
             }
-            Optional<ProviderParam> param = provider.get().params().stream().filter(p -> p.name().equals(field.getKey())).findFirst();
+            return DataResult.success(new PricingSpec(id.get(), params));
+        }
+        List<ProviderParam> takes = provider.get().info().params();
+        for (Map.Entry<String, JsonElement> field : params.entrySet()) {
+            Optional<ProviderParam> param = takes.stream().filter(p -> p.name().equals(field.getKey())).findFirst();
             if (param.isEmpty()) {
-                String takes = provider.get().params().stream().map(ProviderParam::name).reduce((a, b) -> a + ", " + b).orElse("none");
+                String names = takes.stream().map(ProviderParam::name).reduce((a, b) -> a + ", " + b).orElse("none");
                 return DataResult.error(() -> "pricing: " + Providers.shortName(provider.get().id()) + " has no setting \""
-                        + field.getKey() + "\" (it takes: " + takes + ")");
+                        + field.getKey() + "\" (it takes: " + names + ")");
             }
             JsonElement value = field.getValue();
-            if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()
+            if (param.get().kind() == ProviderParam.Kind.TEXT) {
+                if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+                    return DataResult.error(() -> "pricing: " + param.get().name() + " must be a text, got " + value);
+                }
+            } else if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()
                     || !(value.getAsDouble() >= param.get().min() && value.getAsDouble() <= param.get().max())) {
                 return DataResult.error(() -> "pricing: " + param.get().name() + " must be a number from "
                         + Fields.plain(param.get().min()) + " to " + Fields.plain(param.get().max()) + ", got " + value);
             }
-            params.add(field.getKey(), value.deepCopy());
+        }
+        List<String> problems;
+        try {
+            problems = provider.get().validate(params.deepCopy());
+        } catch (RuntimeException e) {
+            problems = List.of("its provider's check failed: " + e);
+        }
+        if (!problems.isEmpty()) {
+            String why = String.join("; ", problems);
+            return DataResult.error(() -> "pricing: " + why);
         }
         return DataResult.success(new PricingSpec(provider.get().id(), params));
     }

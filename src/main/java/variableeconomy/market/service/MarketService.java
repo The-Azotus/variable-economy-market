@@ -1,7 +1,7 @@
 package variableeconomy.market.service;
 
 import variableeconomy.market.pricing.PricingEngine;
-import variableeconomy.market.pricing.PricingException;
+import variableeconomy.market.api.pricing.PricingException;
 import variableeconomy.market.MarketSettings;
 import variableeconomy.market.MarketModule;
 import variableeconomy.market.catalog.CatalogEntry;
@@ -14,6 +14,7 @@ import variableeconomy.core.api.PaymentResult;
 import variableeconomy.core.api.PlayerItems;
 import variableeconomy.core.api.Reason;
 import variableeconomy.market.api.event.MarketTradeEvent;
+import variableeconomy.market.data.MarketActivity;
 import variableeconomy.market.data.MarketStockData;
 import variableeconomy.market.data.TradeHistory;
 import variableeconomy.market.stock.StockLedger;
@@ -143,14 +144,14 @@ public final class MarketService {
         long now = MarketStockData.now(server);
         return MarketCatalog.INSTANCE.get(item).flatMap(entry -> {
             try {
-                PricingEngine.Priced priced = PricingEngine.at(market, entry, now);
+                PricingEngine.Priced priced = PricingEngine.at(market, MarketActivity.get(server), entry, now);
                 java.math.BigDecimal pays = PricingEngine.unitPays(priced);
                 java.math.BigDecimal charges = PricingEngine.unitCharges(priced);
                 return Optional.of(new Quote(entry, priced, PricingEngine.index(priced),
                         pays.setScale(0, java.math.RoundingMode.FLOOR).longValueExact(),
                         charges.setScale(0, java.math.RoundingMode.CEILING).longValueExact(),
                         availableStock(entry, market), pays, charges));
-            } catch (variableeconomy.market.pricing.PricingException | ArithmeticException e) {
+            } catch (variableeconomy.market.api.pricing.PricingException | ArithmeticException e) {
                 return Optional.empty();
             }
         });
@@ -222,7 +223,7 @@ public final class MarketService {
         PricingEngine.Priced priced;
         PricingEngine.Order order;
         try {
-            priced = PricingEngine.at(market, entry, now);
+            priced = PricingEngine.at(market, MarketActivity.get(player.server), entry, now);
             order = PricingEngine.sell(priced, qty);
         } catch (PricingException e) {
             return TradeResult.fail(Result.PRICING_FAILED);
@@ -253,6 +254,7 @@ public final class MarketService {
         StockLedger.applySale(entry, market, qty);
         commitPrice(market, priced, order);
         market.recordTrade(entry.itemId(), false, qty, order.total());
+        MarketActivity.get(player.server).record(entry.itemId(), false, qty, order.total(), now);
         TradeHistory.get(player.server).record(player.getUUID(),
                 new TradeHistory.Trade(System.currentTimeMillis(), entry.itemId(), false, qty, order.total()));
         // A sale can be worth nothing (a cheap item with a fee): then nothing is paid.
@@ -321,7 +323,7 @@ public final class MarketService {
         PricingEngine.Priced priced;
         PricingEngine.Order order;
         try {
-            priced = PricingEngine.at(market, entry, now);
+            priced = PricingEngine.at(market, MarketActivity.get(player.server), entry, now);
             order = PricingEngine.buy(priced, qty);
         } catch (PricingException e) {
             return TradeResult.fail(Result.PRICING_FAILED);
@@ -356,6 +358,7 @@ public final class MarketService {
         StockLedger.applyPurchase(entry, market, qty);
         commitPrice(market, priced, order);
         market.recordTrade(entry.itemId(), true, qty, order.total());
+        MarketActivity.get(player.server).record(entry.itemId(), true, qty, order.total(), now);
         TradeHistory.get(player.server).record(player.getUUID(),
                 new TradeHistory.Trade(System.currentTimeMillis(), entry.itemId(), true, qty, order.total()));
         PlayerItems.insert(player, fresh, qty);
@@ -419,7 +422,7 @@ public final class MarketService {
         for (CatalogEntry entry : MarketCatalog.INSTANCE.entries()) {
             if (entry.dynamic()) {
                 try {
-                    market.recordHistory(entry.itemId(), PricingEngine.index(PricingEngine.at(market, entry, now)), now, interval);
+                    market.recordHistory(entry.itemId(), PricingEngine.index(PricingEngine.at(market, MarketActivity.get(server), entry, now)), now, interval);
                 } catch (PricingException e) {
                     // Logged by the engine.
                 }
@@ -437,7 +440,7 @@ public final class MarketService {
         for (ResourceLocation id : List.copyOf(market.pricesView().keySet())) {
             BuiltInRegistries.ITEM.getOptional(id).flatMap(MarketCatalog.INSTANCE::get).ifPresent(entry -> {
                 try {
-                    PricingEngine.Priced priced = PricingEngine.at(market, entry, now);
+                    PricingEngine.Priced priced = PricingEngine.at(market, MarketActivity.get(server), entry, now);
                     if (market.price(id).map(p -> p.provider().equals(priced.provider().id())).orElse(false)
                             && priced.stored().equals(priced.provider().rest(priced.context()))) {
                         market.setPrice(id, null);

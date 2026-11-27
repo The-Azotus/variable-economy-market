@@ -1,4 +1,4 @@
-package variableeconomy.market.pricing;
+package variableeconomy.market.api.pricing;
 
 import java.math.BigDecimal;
 import java.util.Objects;

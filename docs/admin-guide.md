@@ -428,8 +428,8 @@ Where rules overlap, rules created later win. Item edits always win over rules.
 | Level | Means | Examples |
 | --- | --- | --- |
 | **Error** | Something was left out of the market. | A catalog entry skipped (unknown item, bad value); an in-game edit that can't be applied. |
-| **Warning** | Very likely a mistake. | A round trip that makes a profit; an item that sells for more than its ingredients cost to buy; an item that can be bought but never sold, with 0 stock, so it can never be bought; an item stuck at its price floor or ceiling; a tag rule matching no items; an edit that sets the same value as the layer below it. |
-| **Note** | Possibly deliberate; worth a look. | Unlimited items that can be sold (farms can sell them forever); items listed but neither buyable nor sellable; tag rules covering more than 64 items; unpriced template entries; saved data for items that no longer exist. |
+| **Warning** | Very likely a mistake. | A round trip that makes a profit, or pricing that fails; pricing that pays more than it charges; an item priced by a provider that isn't installed; an item that sells for more than its ingredients cost to buy; an item that can be bought but never sold, with 0 stock, so it can never be bought; an item stuck at its price floor or ceiling; a tag rule matching no items; an edit that sets the same value as the layer below it. |
+| **Note** | Possibly deliberate; worth a look. | Items whose pricing gives no lowest price (a formula without `min_price`), which add-ons such as contracts then value at 0; unlimited items that can be sold (farms can sell them forever); items listed but neither buyable nor sellable; tag rules covering more than 64 items; unpriced template entries; saved data for items that no longer exist. |
 
 **Removed mods.** When you remove a mod, the market keeps its items' saved stock, prices, history and edits. `/market admin prune` lists those items, and `/market admin prune confirm` deletes their data. The overall money counts are kept. A backup of stock, prices and edits is taken automatically first (see [Backups](#backups-and-restoring)).
 
@@ -491,6 +491,7 @@ An item's `pricing` says how it's priced. Every provider prices one unit at a ti
 | `fixed` | Always the base price, less `sell_fee` or plus `markup`. Every item with `dynamic: false` is priced this way, whatever its `pricing`. | none |
 | `stock_based` | From the market's stock: `base × (reference_stock ÷ stock)^elasticity`, held between `floor` and `ceiling`. An item is dear when the market holds little and cheap when it holds a lot; unlimited stock is priced at base. | `elasticity` (0–5, default 0.5); `reference_stock`, the stock at which the price is normal (default `target_stock`, else half of `max_stock`, else 64) |
 | `supply_demand` | From recent demand: units bought minus units sold, fading toward 0 by `recovery` at each step. `depth` more units bought than sold doubles the price; as many more sold halves it; held between `floor` and `ceiling`. | `depth` (default 256) |
+| `expression` | From your own [formulas](#formulas). | `formula`, or `buy_formula` and `sell_formula`; `window` (minutes, 1–240, default 60) |
 
 Write it as an object, or just the provider's name:
 
@@ -500,12 +501,53 @@ Write it as an object, or just the provider's name:
 ```
 
 - `pricing` can be set wherever other fields can: the server config (`pricing.provider`), a class, a file's `defaults`, an entry, a tag rule or an item edit (`/market admin set <item> pricing <provider>`). Unlike other fields, the **whole object is replaced** by the strongest layer that sets it, since one provider's settings mean nothing to another. `info` shows which layer chose it.
-- An unknown provider, or a setting it doesn't take or out of its range, refuses the entry with the reason, like any bad field.
+- A name the market doesn't know (such as `stock_base`), or a setting the provider doesn't take or out of its range, refuses the entry with the reason, like any bad field.
+- **Other mods' providers** have their mod's namespace, such as `examplemod:recent_demand`; `/market admin pricing providers` lists those installed. If an item names one that isn't installed (its mod was removed, or isn't updated yet), the item stays listed and is priced with the server's default provider (`pricing.provider`) until it is, with a warning at start and reload and in `diagnose`; its saved state is kept for when the mod is back.
 - **`min_price` and `max_price`** (bits per unit, decimals allowed) hold every unit's price within limits, whatever the provider says.
 - **Every price is checked.** One that isn't a number or is negative, or a provider that fails, refuses the trade ("The market can't price that item right now"), changes nothing, and logs the reason at most once a minute per item. The market never charges less for a unit than it would pay for it.
-- **Round trips.** `stock_based` and `supply_demand` price a sale at the state before the unit and a purchase at the state after it, so buying a batch and selling it straight back (or the reverse) walks the same prices and can't profit. `price_factor` keeps its own check (see [Supply and demand](#supply-and-demand)).
-- Switching an item to another provider starts it at that provider's normal price; the old provider's state is kept in case you switch back. `/market admin resetprice` puts any provider back to normal.
-- Add-ons that pay for items (such as contracts) stay below the least an item could ever cost to buy: the provider's own bound, or `min_price` if that is higher.
+- **Round trips.** `stock_based` and `supply_demand` price a sale at the state before the unit and a purchase at the state after it, so buying a batch and selling it straight back (or the reverse) walks the same prices and can't profit. `price_factor` keeps its own check (see [Supply and demand](#supply-and-demand)). Formulas and other mods' providers can't be proven safe: at start, at reload and in `diagnose`, the market tries round trips on each item they price (1, 64 and 640 units, from rest and after a large sale and purchase) and warns about any that profit. It doesn't refuse them; they're your responsibility.
+- Switching an item to another provider starts it at that provider's normal price; the old provider's state is kept, and switching back picks it up. `/market admin resetprice` puts every provider's state of the item back to normal.
+- Add-ons that pay for items (such as contracts) stay below the least an item could ever cost to buy: the provider's own bound, or `min_price` if that is higher. A formula has no bound the market can know, so an item priced by one with no `min_price` is worth 0 to those add-ons; `diagnose` notes it.
+- `/market admin pricing <item> [quantity]` shows how an item is priced, step by step.
+
+### Formulas
+
+The `expression` provider prices from formulas you write in `pricing`:
+
+```json
+{ "item": "minecraft:diamond", "base_price": 512, "min_price": 256,
+  "pricing": { "provider": "expression", "formula": "base_price * price_factor * clamp(target_stock / max(stock, 1), 0.5, 2)" } },
+{ "item": "minecraft:wheat", "base_price": 2,
+  "pricing": { "provider": "expression", "buy_formula": "base_price * (1.5 + net_volume / 500)", "sell_formula": "base_price * 0.9" } }
+```
+
+- **`formula`** is a price before fees: the market pays it less `sell_fee` and charges it plus `markup`, as for the other providers. Or give **`buy_formula`** (what a player pays per unit to buy) **and `sell_formula`** (what a player gets per unit for selling), and the fields' fees aren't added. A charge below the payout is raised to it, and `diagnose` warns.
+- **Each unit is priced in turn.** A sale sees the market as it is before the unit, and a purchase as it will be after it (one fewer in stock, one more bought, the factor raised), so buying a batch and selling it back walks the same values. Later units of an order see the earlier ones.
+- **The factor.** Formula pricing keeps a supply-and-demand factor, `price_factor`, that moves exactly as the `price_factor` provider's does (the item's `sell_impact`, `buy_impact`, `recovery`, `floor` and `ceiling`). A formula that doesn't read it isn't affected by it.
+- **Operators:** `+ - * /`, `^` (power: binds tightest and to the right, so `-2^2` is −4), parentheses, `< <= > >= == !=`, `&&`, `||`, `!` (true is 1, false 0), and `condition ? a : b`.
+- **Functions:** `min(a, b, …)`, `max(a, b, …)`, `clamp(x, low, high)`, `abs`, `sqrt`, `log` (natural), `log10`, `exp`, `pow(a, b)`, `floor`, `ceil`, `round`, `if(condition, a, b)`, and `bought(minutes)`, `sold(minutes)`: units players bought or sold in the last so many minutes (up to 240).
+- **Variables:**
+
+| Variable | Value |
+| --- | --- |
+| `base_price`, `markup`, `sell_fee`, `floor`, `ceiling` | the item's fields |
+| `min_price`, `max_price` | the item's fields, 0 when unset |
+| `price_factor` | the formula's factor, 1.0 at rest |
+| `stock` | the market's stock at this unit. For unlimited items, `target_stock`, else `max_stock`, else 64 |
+| `start_stock`, `min_stock` | the item's fields |
+| `max_stock`, `target_stock` | the item's fields, 0 when unset |
+| `stock_ratio` | `stock ÷ max_stock`, else `stock ÷ target_stock`, else 1 (and 1 for unlimited items) |
+| `unlimited` | 1 if the item's stock is unlimited, else 0 |
+| `recent_bought`, `recent_sold` | units players bought or sold in the item's `window` (minutes, default 60) |
+| `net_volume` | `recent_bought − recent_sold` |
+| `last_buy_price`, `last_sell_price` | a unit's average cost in the last purchase, or payout in the last sale; the base price if there hasn't been one |
+| `ticks_since_trade` | game ticks since the item's formula state last changed |
+| `is_buy` | 1 when pricing a purchase, 0 for a sale |
+
+- **Checked when the catalog loads.** A formula that doesn't parse, or names an unknown variable or function, or calls a function with the wrong number of arguments, refuses the entry with what's wrong and the character it's at. At most 1,000 characters and 64 levels of nesting.
+- **Checked at every trade.** A formula that divides by zero, or gives something that isn't a number or a negative price, refuses the trade ("The market can't price that item right now") and the log says which formula.
+- **Try it first:** `/market admin pricing test <item> <formula>` evaluates a formula against an item as it is now (as a sale) and changes nothing.
+- Formulas are worked out in ordinary floating point and then held to exact decimals like every price; the difference is far below a bit.
 
 ## Catalog fields
 
@@ -618,6 +660,9 @@ Which item data doesn't stop a copy counting as plain, for market sales and the 
 | `/market admin resetprice <item>`, `all [preview]` or `tag <tag> [preview]` | 2 | Puts price factors back to 1.0. |
 | `/market admin setprice`, `set`, `unset`, `remove`, `revert`, `info` | 2 | In-game editing; see [Editing prices in game](#editing-prices-in-game). |
 | `/market admin diagnose [page]` | 2 | Lists catalog problems and things worth checking; see [Checking the catalog](#checking-the-catalog). |
+| `/market admin pricing <item> [quantity]` | 2 | How an item is priced: its [pricing provider](#pricing-providers) and the layer that chose it (or the fallback, if its provider isn't installed), its settings, state and inputs, the provider's answer, each limit applied, the next unit's prices and, with a quantity, the totals. Changes nothing. |
+| `/market admin pricing test <item> <formula>` | 2 | Tries a [formula](#formulas) against an item as it is now, as a sale, and names the variables it uses. Changes nothing. |
+| `/market admin pricing providers` | 2 | Lists the pricing providers installed, with their settings. |
 | `/market admin prune [confirm]` | 2 | Lists, then deletes, saved data for items that no longer exist (backing up first). |
 | `/market admin backup`, `/market admin backups` | 2 | Saves, or lists, backups of stock, prices and edits; see [Backups](#backups-and-restoring). |
 | `/market admin restore <name> <stock\|prices\|edits\|all> [confirm]` | 2 | Shows what restoring would change, then restores with `confirm`. |
@@ -676,6 +721,8 @@ The rest of the file still imports. The first 15 reasons appear in chat, and all
 | `Catalog file … in config/variable_economy/catalog: file names may use only …` | Rename the file in lowercase, without spaces. |
 | `Market admin edit not applied: …` | A saved in-game edit no longer fits, for example because a catalog file changed. Check `/market admin info <item>`. |
 | `Pricing <item> with <provider> failed: …; the trade was refused` | The item's pricing provider gave no usable price. Players get "The market can't price that item right now". Check the item's `pricing` with `/market admin info`. |
+| `Market item …: its pricing provider … isn't installed; it is priced with … until it is` | The item names another mod's provider that isn't loaded. It trades with the server's default provider meanwhile; reinstall the mod, or change the item's `pricing`. |
+| `Pricing provider … was not registered: …` | A mod's provider was refused: its ID was taken or in the market's namespace, it needs a newer market, or its settings are malformed. Items naming it fall back as above. Update the market or that mod. |
 | `Market item …: a round trip may make a profit` | The item's impacts, markup and fee allow a profit from buying then selling back, or selling then buying back; see [Supply and demand](#supply-and-demand). |
 | `Market file … entry N: … is a coin, and coins can never be listed` | Coins can't be sold to the market; remove the entry. |
 | A player sees "The market is only available at a Market Terminal" | `access_mode` is `BLOCK_ONLY`. |

@@ -417,6 +417,7 @@ public final class MarketCommand {
         }
         for (ResourceLocation id : gone) {
             market.forget(id);
+            variableeconomy.market.data.MarketActivity.get(server).forget(id);
             overrides.revertItem(id);
         }
         com.google.gson.JsonArray removed = new com.google.gson.JsonArray();

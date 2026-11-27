@@ -238,7 +238,7 @@ public final class MarketBackup {
             if (!valid) {
                 problems.add("pricing state of " + entry.getKey() + " must have a \"provider\", \"t\" and number \"values\": " + entry.getValue());
             } else if (id != null) {
-                prices.put(id, new MarketStockData.StoredPrice(provider, new variableeconomy.market.pricing.ProviderState(numbers), tick));
+                prices.put(id, new MarketStockData.StoredPrice(provider, new variableeconomy.market.api.pricing.ProviderState(numbers), tick));
             }
         }
         // Formats 1 and 2 kept price factors: they become price_factor states.
@@ -254,7 +254,7 @@ public final class MarketBackup {
                 problems.add("price factor of " + entry.getKey() + " is invalid: " + factor);
             } else if (id != null && value != 1.0) {
                 prices.put(id, new MarketStockData.StoredPrice(PRICE_FACTOR,
-                        variableeconomy.market.pricing.ProviderState.of("s", value), tick));
+                        variableeconomy.market.api.pricing.ProviderState.of("s", value), tick));
             }
         }
         JsonObject edits = object(json, "edits", problems);

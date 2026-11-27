@@ -526,7 +526,7 @@ public final class MarketTradeTests {
     /** What buying 1 … 640 of an entry would total at a price factor, as the engine quotes it. */
     private static long[] buyTable(CatalogEntry entry, double factor) {
         return variableeconomy.market.pricing.PricingEngine.totals(variableeconomy.market.pricing.PricingEngine.simulated(entry,
-                variableeconomy.market.pricing.ProviderState.of("s", factor), OptionalLong.of(10_000)), true, 640);
+                variableeconomy.market.api.pricing.ProviderState.of("s", factor), OptionalLong.of(10_000)), true, 640);
     }
 
     private static MarketPayloads.Row row(String name, boolean canSell, boolean canBuy, OptionalLong stock, int pays, int charges, double index) {

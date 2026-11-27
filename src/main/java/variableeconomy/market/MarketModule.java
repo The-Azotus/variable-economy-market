@@ -77,6 +77,9 @@ public final class MarketModule {
         modBus.addListener(MarketModule::addExampleCatalog);
         modBus.addListener(MarketModule::addDefaultPrices);
         modBus.addListener(MarketModule::configReloaded);
+        // Other mods register their pricing providers once every mod is constructed, before any world loads.
+        modBus.addListener((net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent event) ->
+                event.enqueueWork(variableeconomy.market.pricing.Providers::fireRegistration));
 
         NeoForge.EVENT_BUS.addListener((AddReloadListenerEvent event) -> event.addListener(MarketCatalog.INSTANCE));
         // What a player has unlocked decides which items they're sent.
@@ -88,6 +91,7 @@ public final class MarketModule {
             boolean recoveryStep = MarketStockData.now(event.getServer()) % MarketSettings.intervalTicks() == 0;
             if (recoveryStep) {
                 MarketService.sampleHistory(event.getServer());
+                variableeconomy.market.data.MarketActivity.get(event.getServer()).prune(MarketStockData.now(event.getServer()));
                 StockLedger.restockStep(event.getServer()).forEach(item -> MarketSync.broadcastRow(event.getServer(), item));
             }
             MarketSync.tick(event.getServer());
@@ -146,6 +150,9 @@ public final class MarketModule {
     /** Checked once config and catalog are both loaded, since entries inherit config defaults. */
     private static void warnAboutArbitrage() {
         for (CatalogEntry entry : MarketCatalog.INSTANCE.entries()) {
+            PricingEngine.missingProvider(entry).ifPresent(missing -> LOGGER.warn(
+                    "Market item {}: its pricing provider {} isn't installed; it is priced with {} until it is",
+                    entry.itemId(), missing, PricingEngine.fallbackProvider().id()));
             PricingEngine.arbitrageRisk(entry).ifPresent(reason -> LOGGER.warn(
                     "Market item {}: a round trip may make a profit ({})", entry.itemId(), reason));
         }

@@ -67,6 +67,7 @@ You never get a worse deal than the screen shows. If the price moves your way ju
 - Every item sold lowers the price a little, and every item bought raises it. A big order slides the price as it goes, so 640 items sell for less than 640 times the price of one, and splitting an order never gets a better total.
 - Every minute or so, each price moves part of the way back toward normal.
 - Buying something and selling it straight back always loses money.
+- Admins choose how each item is priced: supply and demand (the default), fixed, by stock, by recent demand, by their own formulas, or by another mod's pricing.
 
 ### What the market accepts
 
@@ -191,7 +192,7 @@ A mod that ships prices for its own items puts them in its own namespace, such a
 
 ## For mod authors
 
-The market has a server-side Java API in `variableeconomy.market.api` (events in `variableeconomy.market.api.event`). Money, accounts and item locks are [core's API](https://github.com/The-Azotus/variable-economy-core#for-mod-authors). It is marked experimental until 1.0, and every change is listed in the [add-on guide's changelog](docs/api.md#changelog).
+The market has a server-side Java API in `variableeconomy.market.api` (events in `variableeconomy.market.api.event`, pricing providers in `variableeconomy.market.api.pricing`). Money, accounts and item locks are [core's API](https://github.com/The-Azotus/variable-economy-core#for-mod-authors). It is marked experimental until 1.0, and every change is listed in the [add-on guide's changelog](docs/api.md#changelog).
 
 ### Depending on the market
 
@@ -232,6 +233,8 @@ Everything starts at `MarketApi`:
 | --- | --- |
 | `MarketApi.prices()` | `MarketPrices`: `quote(server or player, item)`, `listedItems`, `sellTotal` and `buyTotal` (what N units pay or cost now), `normalSellTotal` (from the base price), and `lowestBuyCost` (the least N units could ever cost to buy). |
 | `MarketApi.trading()` | `MarketTrading`: `sell` and `buy` for a player, from their main inventory, through their active account or a named one. |
+
+Mods can also add their own ways of pricing items, which admins then assign: implement `PricingProvider` (package `variableeconomy.market.api.pricing`) and register it in `RegisterPricingProvidersEvent`. The [add-on guide](docs/api.md#pricing-providers) has the contract and an example.
 
 A `MarketQuote` holds an item's base price, sell and buy price, stock (empty when unlimited), whether it can be sold and bought, its price factor and its class. Trades return a `TradeResult` with a `MarketResult` (`OK`, `NOT_LISTED`, `NOT_ENOUGH_ITEMS`, `NO_FUNDS`, `NO_SPACE`…), the quantity, the total and the account.
 

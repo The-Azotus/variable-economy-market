@@ -9,13 +9,13 @@ For what the market does, read the [admin guide](admin-guide.md) first. This gui
 There are two ways to integrate:
 
 - **Without Java.** Ship price files and item classes as data, and drive the market with commands (from functions, command blocks or KubeJS). This works in any version and needs no build setup. See [Without Java: data and commands](#without-java-data-and-commands).
-- **With the Java API.** Read market prices, trade for a player, and listen for trades and catalog reloads. See [Market prices and trading](#market-prices-and-trading) and [Events](#events). For paying, charging and moving money, locking items and the rest, use core's API.
+- **With the Java API.** Read market prices, trade for a player, and listen for trades and catalog reloads. See [Market prices and trading](#market-prices-and-trading) and [Events](#events). Add your own way of pricing items, which admins can then assign: see [Pricing providers](#pricing-providers). For paying, charging and moving money, locking items and the rest, use core's API.
 
 The Java API runs on the server only. A client-only mod can't use it.
 
 | Mod | Mod ID | Artifact | Package | What's in it |
 | --- | --- | --- | --- | --- |
-| Market | `variable_economy_market` | `market` | `variableeconomy.market.api`, `variableeconomy.market.api.event` | Market prices and trading for a player, and the market's events. Start at `MarketApi`. |
+| Market | `variable_economy_market` | `market` | `variableeconomy.market.api`, `variableeconomy.market.api.event`, `variableeconomy.market.api.pricing` | Market prices and trading for a player, the market's events, and pricing providers. Start at `MarketApi`, or `PricingProvider` for pricing. |
 | Core | `variable_economy` | `core` | `variableeconomy.core.api`, `variableeconomy.core.api.event` | Accounts, money, item locks, net-worth contributors, the audit log and helpers. Start at `CoreApi`. |
 
 The market is an optional add-on on every server: a server may have core alone. Its package is there only when the market is installed, so check its mod ID before using it, even when your mod requires core (see [An optional dependency](#an-optional-dependency)).
@@ -288,6 +288,118 @@ Never pay the market's sell price, or any price of your own, for items the marke
 
 Handle the values you care about and treat the rest as "didn't happen": a later version may add values. Core's money calls return core's `BankResult`, in core's guide.
 
+## Pricing providers
+
+A pricing provider is a way of pricing items. The market has five (`fixed`, `price_factor`, `stock_based`, `supply_demand` and `expression`, the admin's formulas; see the admin guide's [Pricing providers](admin-guide.md#pricing-providers)); a mod can add more through the package `variableeconomy.market.api.pricing`. Admins assign one to items, classes or the whole market with the catalog's `pricing` field, naming it by ID with its settings:
+
+```json
+{ "item": "minecraft:emerald", "base_price": 64, "pricing": { "provider": "examplemod:recent_demand", "depth": 50 } }
+```
+
+### How the market uses a provider
+
+A provider prices **one unit at a time from a state** the market keeps for each item, a few named numbers (`ProviderState`). For an order of N units the market asks for the next unit's prices (`price`), then moves the state (`afterSale` or `afterPurchase`), N times, sums the exact prices and rounds the order once (down for what it pays, up for what it charges). The same walk gives the screen's totals for every quantity, and the market saves the state an order leaves. Between trades it calls `recover` for the recovery steps that passed (the server's `interval_ticks` each): that is the periodic update, so a provider needs no tick of its own. `rest` is the state of an item nobody has traded lately, where a new item starts and what a price reset restores.
+
+`price` returns `UnitPrices`: either both prices (`UnitPrices.of(pays, charges)`, in bits, `BigDecimal`), or one reference price (`UnitPrices.reference(price)`) that the market pays less the item's `sell_fee` and charges plus its `markup`. `PricingContext.side()` says which way the unit trades; for display it is `NONE`, and both prices are needed.
+
+**The rules.** A provider is pure: it reads the `PricingContext` and its state and returns values. It never changes the world, an inventory, money or saved data, and it's called on the server thread only. Providers are trusted server code, not sandboxed. Every price it returns is checked:
+
+1. Not a number, infinite or negative, `null`, or an exception (throw `PricingException` to say why): the trade is refused with `PRICING_FAILED` and nothing changes; the log names the item and the reason, at most once a minute per item.
+2. The item's `min_price` and `max_price` hold it within limits.
+3. A charge below the payout is raised to it, so the market never sells a unit for less than it pays.
+
+**Round trips.** Buying N and selling them straight back, or the reverse, must not pay. Price a sale at the state before the unit and a purchase at the state after it: both directions then walk the same states, and with the checks above a round trip can't profit. The market simulates round trips on every item priced by a provider that isn't its own, at start, at reload and in `/market admin diagnose`, and warns about any that profit; it doesn't refuse them.
+
+**Add-ons that pay for items.** `lowestCharge` is the least one unit could ever cost to buy; add-ons such as contracts stay below it (`MarketPrices.lowestBuyCost`), so they never pay more for an item than the market charges. Return it if you can. Empty means you can't say: those add-ons then use the item's `min_price`, or 0.
+
+### What a provider can read
+
+`PricingContext` is a read-only view, fresh for each call. During an order, its stock and recent trading already count the order's earlier units.
+
+| Method | What it gives |
+| --- | --- |
+| `itemId`, `item`, `itemClass` | The item and its class |
+| `basePrice`, `markup`, `sellFee`, `floor`, `ceiling`, `recovery` | The item's fields, with the server's defaults filled in |
+| `minPrice`, `maxPrice` | The item's limits, applied by the market after the provider |
+| `stockPolicy`, `stock` | How its stock behaves, and the stock at this unit (empty when unlimited) |
+| `startStock`, `minStock`, `maxStock`, `targetStock` | Its stock settings |
+| `side` | `SELL`, `BUY` or `NONE` |
+| `now`, `ticksSinceUpdate` | The market's clock (overworld game time), and how long ago the item's state was last written |
+| `number(name)`, `text(name)` | The item's settings for your provider, from its `pricing` object |
+| `history()` | A `PriceHistoryView`: `bought(ticks)` and `sold(ticks)`, the units players bought and sold in the last so many ticks (by the minute, up to four hours); `indexPoints()`, how the price stood against normal at each recovery step (up to 64); `lastBuyPrice()` and `lastSellPrice()`, a unit's average in the last purchase and sale |
+
+### Describing and registering one
+
+`info()` returns a `ProviderInfo`: the provider's ID (in your mod's namespace), a name and description for admins, the `PricingApi.VERSION` it was built against, its settings, and whether its prices depend on the stock or on recent trading (`readingStock()`, `readingActivity()`), so the market knows it can't stop pricing an order early when the state holds still. Each setting is a `ProviderParam`: `number(name, min, max, default, description)` or `text(name, description)`. When the catalog loads, a `pricing` object with a setting you didn't declare, a number out of its range or a text that isn't one is refused with the reason; `validate(settings)` lets you check what single settings can't.
+
+Register it in `RegisterPricingProvidersEvent`, fired once on the mod event bus during common setup. The market is optional, so add the listener only when it's installed, from a class that loads only then:
+
+```java
+// In your mod's constructor
+if (ModList.get().isLoaded("variable_economy_market")) {
+    MarketPricing.register(modBus);
+}
+
+// A class loaded only when the market is there
+final class MarketPricing {
+    static void register(IEventBus modBus) {
+        modBus.addListener(RegisterPricingProvidersEvent.class, event -> event.register(new RecentDemandProvider()));
+    }
+}
+```
+
+`register` refuses a provider, with a line in the server log, when its ID is already taken, when it uses the market's namespace, when it was built against a newer `PricingApi.VERSION` than the running market's, or when its settings are malformed (a blank or repeated name, or a range or default that doesn't hold). An item naming a provider that isn't registered stays listed and is priced with the server's default provider, with a warning; its saved state is kept for when yours is back.
+
+**Versioning.** `PricingApi.VERSION` is 1. Write `PricingApi.VERSION` in your `ProviderInfo`, so the number compiled into your mod is the one you built against. A market with a newer version keeps accepting providers built for an older one; a change that breaks providers raises the version and is listed in the [changelog](#changelog).
+
+### Example
+
+The price follows the last hour's net buying: 50 more units bought than sold raise it by half (with `depth` 50), and selling lowers it the same way.
+
+```java
+public final class RecentDemandProvider implements PricingProvider {
+    public static final ResourceLocation ID = ResourceLocation.fromNamespaceAndPath("examplemod", "recent_demand");
+    private static final long HOUR = 60 * 60 * 20;
+    private static final ProviderInfo INFO = ProviderInfo.of(ID, "Recent demand",
+                    "the price follows the last hour's net buying", PricingApi.VERSION)
+            .withParams(ProviderParam.number("depth", 1, 1_000_000, 100, "net units bought in an hour that double the price"))
+            .readingActivity();
+
+    @Override
+    public ProviderInfo info() {
+        return INFO;
+    }
+
+    @Override
+    public UnitPrices price(PricingContext ctx, ProviderState state) {
+        long net = ctx.history().bought(HOUR) - ctx.history().sold(HOUR);
+        if (ctx.side() == PricingContext.Side.BUY) {
+            net++; // A purchase is priced as the market will be after it, so a round trip can't pay.
+        }
+        double depth = ctx.number("depth", 100);
+        double factor = net >= 0 ? 1 + net / depth : depth / (depth - net);
+        factor = Math.max(ctx.floor(), Math.min(ctx.ceiling(), factor));
+        return UnitPrices.reference(ctx.basePrice().multiply(BigDecimal.valueOf(factor)));
+    }
+
+    @Override
+    public Optional<BigDecimal> lowestCharge(PricingContext ctx, ProviderState state) {
+        // Never below the floor, plus the markup the market adds to a reference price.
+        return Optional.of(ctx.basePrice().multiply(BigDecimal.valueOf(ctx.floor()))
+                .multiply(BigDecimal.ONE.add(BigDecimal.valueOf(ctx.markup()))));
+    }
+}
+```
+
+It keeps no state of its own (recent trading is the market's), so it doesn't override `afterSale`, `afterPurchase`, `recover` or `rest`. A provider with state returns a new `ProviderState` from them, such as `state.with("v", state.get("v", 0) + 1)`.
+
+### Testing it
+
+- `/market admin pricing providers` lists it if it registered; the log says why if it didn't.
+- `/market admin set <item> pricing examplemod:recent_demand` assigns it to one item in game (its settings go in a catalog file or class).
+- `/market admin pricing <item> [quantity]` shows its answer for the next unit, each check the market applied, and the totals for a quantity.
+- `/market admin diagnose` reports round trips that profit, failures, and a missing lowest price.
+
 ## Events
 
 The market posts these on `NeoForge.EVENT_BUS` (the game bus), in `variableeconomy.market.api.event`. Amounts are in bits.
@@ -401,6 +513,7 @@ Its prices ship in its jar at `data/questcoins/market/questcoins.json`, as in [P
 The market's API changes. Core's are in [core's add-on guide](https://github.com/The-Azotus/variable-economy-core/blob/main/docs/api.md).
 
 - **Unreleased:**
+  - New package `variableeconomy.market.api.pricing`, version 1: `PricingProvider`, `ProviderInfo`, `ProviderParam`, `PricingContext`, `PriceHistoryView`, `ProviderState`, `UnitPrices`, `PricingException`, `PricingApi` and `RegisterPricingProvidersEvent`. See [Pricing providers](#pricing-providers).
   - New `MarketResult.PRICING_FAILED`: the item's price couldn't be worked out (its pricing provider failed); nothing changed. The price totals (`sellTotal`, `buyTotal`, `normalSellTotal`, `lowestBuyCost`) are empty then, and `quote` too.
   - `MarketQuote.factor` is how the price stands against normal, 1.0 being normal: the supply-and-demand factor for the default `price_factor` pricing, and each other provider's own measure.
   - `lowestBuyCost` is the provider's lower bound on a unit's charge, or the item's `min_price` if higher. For the default pricing it is unchanged.

@@ -1,7 +1,7 @@
 package variableeconomy.market.data;
 
 import variableeconomy.market.catalog.CatalogEntry;
-import variableeconomy.market.pricing.ProviderState;
+import variableeconomy.market.api.pricing.ProviderState;
 import variableeconomy.market.service.PriceModel;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -46,6 +46,8 @@ public final class MarketStockData extends SavedData {
 
     private final Map<ResourceLocation, Long> stock = new HashMap<>();
     private final Map<ResourceLocation, StoredPrice> prices = new HashMap<>();
+    /** States of providers an item was switched away from, by item and provider, kept in case it's switched back. */
+    private final Map<ResourceLocation, Map<ResourceLocation, StoredPrice>> parked = new HashMap<>();
     private final Map<ResourceLocation, History> history = new HashMap<>();
     private Totals totals = Totals.ZERO;
     private final Map<ResourceLocation, Totals> itemTotals = new HashMap<>();
@@ -126,14 +128,53 @@ public final class MarketStockData extends SavedData {
         return java.util.Optional.ofNullable(prices.get(item));
     }
 
-    /** Stores an item's pricing state; null means "at rest" and removes it. */
+    /** The item's state for one provider: its current one if that provider wrote it, else one kept from before. */
+    public java.util.Optional<StoredPrice> price(ResourceLocation item, ResourceLocation provider) {
+        StoredPrice current = prices.get(item);
+        if (current != null && current.provider().equals(provider)) {
+            return java.util.Optional.of(current);
+        }
+        return java.util.Optional.ofNullable(parked.getOrDefault(item, Map.of()).get(provider));
+    }
+
+    /**
+     * Stores an item's pricing state; null means "at rest" and removes it. A state written by another provider than
+     * the current one keeps the current one aside ({@link #price(ResourceLocation, ResourceLocation)}).
+     */
     public void setPrice(ResourceLocation item, StoredPrice price) {
         if (price == null) {
             prices.remove(item);
         } else {
+            StoredPrice current = prices.get(item);
+            if (current != null && !current.provider().equals(price.provider())) {
+                parked.computeIfAbsent(item, k -> new HashMap<>()).put(current.provider(), current);
+            }
+            Map<ResourceLocation, StoredPrice> kept = parked.get(item);
+            if (kept != null) {
+                kept.remove(price.provider());
+                if (kept.isEmpty()) {
+                    parked.remove(item);
+                }
+            }
             prices.put(item, price);
         }
         setDirty();
+    }
+
+    /** Puts one provider's state of an item back to rest, whether current or kept aside. */
+    public void clearPrice(ResourceLocation item, ResourceLocation provider) {
+        StoredPrice current = prices.get(item);
+        if (current != null && current.provider().equals(provider)) {
+            prices.remove(item);
+            setDirty();
+        }
+        Map<ResourceLocation, StoredPrice> kept = parked.get(item);
+        if (kept != null && kept.remove(provider) != null) {
+            if (kept.isEmpty()) {
+                parked.remove(item);
+            }
+            setDirty();
+        }
     }
 
     /** Every stored pricing state. */
@@ -144,6 +185,7 @@ public final class MarketStockData extends SavedData {
     /** Replaces every stored pricing state, e.g. from a backup. */
     public void replacePrices(Map<ResourceLocation, StoredPrice> restored) {
         prices.clear();
+        parked.clear();
         prices.putAll(restored);
         setDirty();
     }
@@ -168,6 +210,7 @@ public final class MarketStockData extends SavedData {
     /** Puts an item's price back to rest. Returns whether it had moved. */
     public boolean resetFactor(ResourceLocation item) {
         boolean had = prices.remove(item) != null;
+        had |= parked.remove(item) != null;
         if (had) {
             setDirty();
         }
@@ -181,6 +224,7 @@ public final class MarketStockData extends SavedData {
     public boolean forget(ResourceLocation item) {
         boolean had = stock.remove(item) != null;
         had |= prices.remove(item) != null;
+        had |= parked.remove(item) != null;
         had |= history.remove(item) != null;
         had |= itemTotals.remove(item) != null;
         if (had) {
@@ -204,6 +248,7 @@ public final class MarketStockData extends SavedData {
     /** Replaces every pricing state with these price factors, e.g. from an older backup. Factors of exactly 1.0 aren't stored. */
     public void replaceFactors(Map<ResourceLocation, Factor> restored) {
         prices.clear();
+        parked.clear();
         restored.forEach((id, factor) -> {
             if (factor.value() != 1.0) {
                 prices.put(id, new StoredPrice(PRICE_FACTOR, ProviderState.of("s", factor.value()), factor.lastTick()));
@@ -214,9 +259,12 @@ public final class MarketStockData extends SavedData {
 
     /** Puts every item's price back to rest. Returns how many had moved. */
     public int resetAllFactors() {
-        int count = prices.size();
+        java.util.Set<ResourceLocation> moved = new java.util.HashSet<>(prices.keySet());
+        moved.addAll(parked.keySet());
+        int count = moved.size();
         if (count > 0) {
             prices.clear();
+            parked.clear();
             setDirty();
         }
         return count;
@@ -314,6 +362,32 @@ public final class MarketStockData extends SavedData {
         }
     }
 
+    private static StoredPrice readPrice(CompoundTag entry) {
+        ResourceLocation provider = ResourceLocation.tryParse(entry.getString("p"));
+        if (provider == null) {
+            return null;
+        }
+        CompoundTag valueTag = entry.getCompound("v");
+        Map<String, Double> values = new HashMap<>();
+        for (String name : valueTag.getAllKeys()) {
+            double value = valueTag.getDouble(name);
+            if (Double.isFinite(value)) {
+                values.put(name, value);
+            }
+        }
+        return new StoredPrice(provider, new ProviderState(values), entry.getLong("t"));
+    }
+
+    private static CompoundTag writePrice(StoredPrice price) {
+        CompoundTag entry = new CompoundTag();
+        entry.putString("p", price.provider().toString());
+        entry.putLong("t", price.tick());
+        CompoundTag valueTag = new CompoundTag();
+        price.state().values().forEach(valueTag::putDouble);
+        entry.put("v", valueTag);
+        return entry;
+    }
+
     /** Reads saved data. Public so tests can check that a save reads back unchanged. */
     public static MarketStockData fromTag(CompoundTag tag, HolderLookup.Provider registries) {
         MarketStockData data = new MarketStockData();
@@ -338,20 +412,22 @@ public final class MarketStockData extends SavedData {
         CompoundTag priceTag = tag.getCompound("prices");
         for (String key : priceTag.getAllKeys()) {
             ResourceLocation id = ResourceLocation.tryParse(key);
-            CompoundTag entry = priceTag.getCompound(key);
-            ResourceLocation provider = ResourceLocation.tryParse(entry.getString("p"));
-            if (id == null || provider == null) {
-                continue;
+            StoredPrice price = readPrice(priceTag.getCompound(key));
+            if (id != null && price != null) {
+                data.prices.put(id, price);
             }
-            CompoundTag valueTag = entry.getCompound("v");
-            Map<String, Double> values = new HashMap<>();
-            for (String name : valueTag.getAllKeys()) {
-                double value = valueTag.getDouble(name);
-                if (Double.isFinite(value)) {
-                    values.put(name, value);
+        }
+        // States kept from providers an item was switched away from; absent before they were kept.
+        CompoundTag parkedTag = tag.getCompound("parked");
+        for (String key : parkedTag.getAllKeys()) {
+            ResourceLocation id = ResourceLocation.tryParse(key);
+            CompoundTag itemTag = parkedTag.getCompound(key);
+            for (String providerKey : itemTag.getAllKeys()) {
+                StoredPrice price = readPrice(itemTag.getCompound(providerKey));
+                if (id != null && price != null) {
+                    data.parked.computeIfAbsent(id, k -> new HashMap<>()).put(price.provider(), price);
                 }
             }
-            data.prices.put(id, new StoredPrice(provider, new ProviderState(values), entry.getLong("t")));
         }
         // Absent from saves made before price history was added.
         CompoundTag historyTag = tag.getCompound("history");
@@ -388,15 +464,14 @@ public final class MarketStockData extends SavedData {
         CompoundTag stockTag = new CompoundTag();
         stock.forEach((id, amount) -> stockTag.putLong(id.toString(), amount));
         CompoundTag priceTag = new CompoundTag();
-        prices.forEach((id, price) -> {
-            CompoundTag entry = new CompoundTag();
-            entry.putString("p", price.provider().toString());
-            entry.putLong("t", price.tick());
-            CompoundTag valueTag = new CompoundTag();
-            price.state().values().forEach(valueTag::putDouble);
-            entry.put("v", valueTag);
-            priceTag.put(id.toString(), entry);
+        prices.forEach((id, price) -> priceTag.put(id.toString(), writePrice(price)));
+        CompoundTag parkedTag = new CompoundTag();
+        parked.forEach((id, kept) -> {
+            CompoundTag itemTag = new CompoundTag();
+            kept.forEach((provider, price) -> itemTag.put(provider.toString(), writePrice(price)));
+            parkedTag.put(id.toString(), itemTag);
         });
+        tag.put("parked", parkedTag);
         tag.putInt("version", FORMAT_VERSION);
         tag.put("stock", stockTag);
         tag.put("prices", priceTag);

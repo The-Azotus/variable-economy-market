@@ -16,6 +16,12 @@ What changed in each release of the market add-on, for players and server admins
 - **Prices come from the server.** The screen, the Selling box and tooltips ask the server for an order's total instead of working it out themselves; a button shows its total a moment after you change the quantity.
 - A price that can't be worked out refuses the trade ("The market can't price that item right now") and changes nothing; the server log says why.
 - `/market price <item>` names the item's pricing and how its price stands against normal.
+- **Formulas.** The `expression` pricing provider prices an item from your own formula: `formula` (a price before the fees), or `buy_formula` and `sell_formula` (what players pay and get). Formulas can read the base price, a supply-and-demand factor, the stock and its limits, recent buying and selling, the last traded prices and more, with the usual arithmetic, comparisons, conditions and functions such as `min`, `clamp`, `sqrt` and `log`. A formula with a mistake is refused when the catalog loads, saying what and where.
+- **Pricing from other mods.** Mods can add their own pricing providers. An item naming one that isn't installed is priced with the server's default provider until it is, with a warning, and keeps its saved state.
+- **The market keeps recent trading** per item, by the minute for four hours, for formulas and providers that price by recent demand.
+- **`/market admin pricing <item> [quantity]`** shows how an item is priced, step by step: its provider and where it was chosen, its state and inputs, the provider's answer, each limit applied, and the totals for a quantity. `/market admin pricing test <item> <formula>` tries a formula against an item without changing anything, and `/market admin pricing providers` lists the providers installed.
+- `/market admin diagnose` also warns about items priced by a provider that isn't installed, pricing that pays more than it charges, and formula or other mods' pricing that could profit from a round trip or that fails; and notes items whose pricing gives no lowest price (add-ons such as contracts then value them at 0 unless they have a `min_price`).
+- Switching an item to another pricing provider and back picks up the first one's state where it was.
 - Catalog values that are out of range now say which field and which range, such as `markup must be a number from 0 to 1000, got 2000`.
 
 ## 0.6.2 (2026-11-23)

@@ -174,6 +174,7 @@ final class AdminCatalogCommands {
         admin.then(Commands.literal("tags").executes(AdminCatalogCommands::listTags));
         admin.then(Commands.literal("classes").executes(AdminCatalogCommands::listClasses));
         AdminClassCommands.addTo(admin);
+        AdminPricingCommands.addTo(admin, context);
         admin.then(Commands.literal("diagnose").executes(ctx -> diagnose(ctx, 1))
                 .then(Commands.argument("page", IntegerArgumentType.integer(1))
                         .executes(ctx -> diagnose(ctx, IntegerArgumentType.getInteger(ctx, "page")))));

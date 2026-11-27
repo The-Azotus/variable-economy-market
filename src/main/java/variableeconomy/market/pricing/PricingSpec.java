@@ -18,6 +18,11 @@ public record PricingSpec(ResourceLocation provider, JsonObject params) {
         return params.deepCopy();
     }
 
+    /** The settings themselves, not a copy: for the engine, which only reads them. */
+    public JsonObject rawParams() {
+        return params;
+    }
+
     /** The {@code pricing} object as catalog JSON, with the provider's short name for the market's own. */
     public JsonObject toJson() {
         JsonObject json = new JsonObject();

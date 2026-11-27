@@ -1,7 +1,8 @@
 package variableeconomy.market.service;
 
 import variableeconomy.market.pricing.PricingEngine;
-import variableeconomy.market.pricing.PricingException;
+import variableeconomy.market.api.pricing.PricingException;
+import variableeconomy.market.data.MarketActivity;
 import variableeconomy.market.data.MarketStockData;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -93,7 +94,7 @@ public final class MarketApiService implements MarketPrices, MarketTrading {
         if (entry.isEmpty() || !entry.get().canSell()) {
             return OptionalLong.empty();
         }
-        return total(() -> PricingEngine.sell(PricingEngine.atRest(MarketStockData.get(server), entry.get(), MarketStockData.now(server)), quantity));
+        return total(() -> PricingEngine.sell(PricingEngine.atRest(MarketStockData.get(server), MarketActivity.get(server), entry.get(), MarketStockData.now(server)), quantity));
     }
 
     @Override

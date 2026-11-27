@@ -1,4 +1,4 @@
-package variableeconomy.market.pricing;
+package variableeconomy.market.api.pricing;
 
 import java.util.Collections;
 import java.util.Map;

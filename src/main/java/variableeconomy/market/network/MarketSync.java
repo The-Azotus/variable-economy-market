@@ -17,7 +17,7 @@ import variableeconomy.core.api.CoreApi;
 import variableeconomy.market.data.MarketStockData;
 import variableeconomy.market.stock.StockLedger;
 import variableeconomy.market.pricing.PricingEngine;
-import variableeconomy.market.pricing.PricingException;
+import variableeconomy.market.api.pricing.PricingException;
 import variableeconomy.market.data.TradeHistory;
 import variableeconomy.market.menu.MarketMenu;
 import variableeconomy.market.service.MarketService;
