@@ -483,6 +483,11 @@ public final class MarketService {
         }
     }
 
+    /** Adds a listed item's price now to its price history, as after a trade: for an admin's change to its stock. */
+    public static void recordHistoryPoint(MinecraftServer server, CatalogEntry entry) {
+        recordHistoryPoint(server, MarketStockData.get(server), entry, MarketStockData.now(server));
+    }
+
     /**
      * Adds every dynamic listed item's price to its price history. Called at each recovery
      * step, so the history shows recovery as well as trades.

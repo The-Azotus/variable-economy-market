@@ -114,6 +114,11 @@ public final class MarketCatalog extends SimplePreparableReloadListener<MarketCa
         return files;
     }
 
+    /** The catalog files as last read, before decoding: what a reload decodes again. */
+    public List<SourceFile> sourceFiles() {
+        return prepared.files();
+    }
+
     /** Where each field of a listed item's live entry came from; empty if it isn't listed. */
     public Map<String, List<FieldSource>> sources(Item item) {
         return sources.getOrDefault(item, FieldSource.NONE);

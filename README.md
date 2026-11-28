@@ -89,7 +89,7 @@ Player commands follow the market's `access_mode`: with `BLOCK_ONLY`, only opera
 | `/market stock` | Lists the items in stock. Items with unlimited stock aren't listed, since they never run out. |
 | `/market stock <item>`, `/market price <item>` | One item's stock, or its prices and price factor. |
 
-Admin commands need permission level 2, except the three that read and write files, which need level 4 (the server console or a level-4 operator):
+Admin commands need permission level 2, except those that read and write files, which need level 4 (the server console or a level-4 operator):
 
 | Command | What it does |
 | --- | --- |
@@ -100,16 +100,20 @@ Admin commands need permission level 2, except the three that read and write fil
 | `/market admin tag <tag> setprice\|set\|unset\|remove\|revert\|info …`, `tags` | Tag rules: one change for every item in a tag, such as `minecraft:logs`. Most take `preview`. |
 | `/market admin classes` | The item classes, their values and how many items use each. |
 | `/market admin class create\|set\|unset\|rename\|delete\|info …` | Makes and changes item classes in game. |
-| `/market admin setstock <item> <qty>`, `clearstock <item>` | Sets or empties an item's stock. |
+| `/market admin stock <item>`, `stocks <empty\|low\|full>` | An item's stock in full, or the items out of stock, low or full. |
+| `/market admin setstock`, `addstock`, `takestock`, `restock`, `clearstock` | Sets, changes, refills one step or empties an item's stock. |
 | `/market admin resetprice <item>`, `all [preview]`, `tag <tag> [preview]` | Puts prices back to normal. |
 | `/market admin diagnose [page]` | Catalog problems and things worth checking, such as an item that sells for more than its ingredients cost. |
 | `/market admin stats [item]` | Money the market created and removed, and items moved. |
 | `/market admin backup`, `backups`, `restore <name> <stock\|prices\|edits\|all> [confirm]` | Backs up, lists and restores stock, prices and edits. |
 | `/market admin prune [confirm]` | Removes saved data for items that no longer exist, after a backup. |
-| `/market admin reload` | Re-reads the catalog files. |
+| `/market admin reload` | Re-reads the catalog files and says what changed. |
+| `/market admin config`, `config <key>` | The server config's options in game. |
+| `/market admin config set <key> <value>`, `config reset <key>` (level 4) | Changes a server option, saved to the file and applied at once. |
 | `/market admin export [modid]` (level 4) | Writes every item to `items.csv`, with templates, in `config/variable_economy/exports/<time>/`. |
 | `/market admin import "<path>" [config] [preview]` (level 4) | Imports a priced CSV into the world, or with `config` for every world; `preview` writes nothing. |
 | `/market admin suggest [modid]` (level 4) | Prices unlisted crafted items from their recipes, into `suggested.csv` for you to review and import. |
+| `/market admin export config` (level 4) | Writes the world's in-game catalog changes as files for the config folder, to use in other worlds or a modpack. |
 
 Every command, with every option, is in the [admin guide](docs/admin-guide.md#commands).
 

@@ -102,10 +102,18 @@ public final class MarketModule {
         });
         // Once the world is up its admin edits can be applied; again after every /reload, since tags may change.
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent event) -> catalogReloaded(event.getServer()));
-        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> MarketCatalog.INSTANCE.setOverrides(MarketOverrides.Snapshot.EMPTY));
+        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> {
+            MarketCatalog.INSTANCE.setOverrides(MarketOverrides.Snapshot.EMPTY);
+            variableeconomy.market.service.admin.MarketAdmin.forgetCatalog();
+        });
         NeoForge.EVENT_BUS.addListener((OnDatapackSyncEvent event) -> {
             if (event.getPlayer() == null) {
                 catalogReloaded(event.getPlayerList().getServer());
+                // After /reload: say in the log what changed.
+                var summary = variableeconomy.market.service.admin.MarketAdmin.lastReload();
+                if (!summary.first() && summary.changedAnything()) {
+                    summary.describe().forEach(line -> LOGGER.info("Market catalog reloaded: {}", line));
+                }
             } else {
                 // A joining player gets the catalog so item tooltips can show what the market pays.
                 MarketSync.sendCatalog(event.getPlayer());
@@ -120,6 +128,7 @@ public final class MarketModule {
     public static Map<ResourceLocation, String> catalogReloaded(MinecraftServer server) {
         Map<ResourceLocation, String> problems = MarketCatalog.INSTANCE.setOverrides(MarketOverrides.get(server).snapshot());
         MarketStockData.get(server).seed(MarketCatalog.INSTANCE.entries());
+        variableeconomy.market.service.admin.MarketAdmin.catalogChanged();
         warnAboutArbitrage();
         MarketSync.broadcastSnapshot(server);
         MarketEvents.post(new CatalogReloadedEvent(server));

@@ -163,7 +163,22 @@ public final class MarketConfig {
         builder.pop();
 
         SPEC = builder.build();
+
+        java.util.Map<String, ModConfigSpec.ConfigValue<?>> options = new java.util.LinkedHashMap<>();
+        for (ModConfigSpec.ConfigValue<?> value : List.<ModConfigSpec.ConfigValue<?>>of(ACCESS_MODE, MAX_QUANTITY_PER_REQUEST,
+                PRICING_PROVIDER, SELL_IMPACT, BUY_IMPACT, RECOVERY, INTERVAL_TICKS, FLOOR, CEILING, MARKUP, SELL_FEE, CAN_SELL,
+                CAN_BUY, DYNAMIC, DEFAULT_CLASS, STOCK_POLICY, START_STOCK, MIN_STOCK, MAX_STOCK, OVERFLOW, PARTIAL_PURCHASES,
+                BULK_SELLING, CATEGORIES, CREATIVE_TAB_FALLBACK)) {
+            options.put(String.join(".", value.getPath()), value);
+        }
+        OPTIONS = java.util.Collections.unmodifiableMap(options);
     }
+
+    /**
+     * Every option by its key ({@code pricing.floor}), in the file's order: what {@code /market admin config} shows and
+     * changes.
+     */
+    public static final java.util.Map<String, ModConfigSpec.ConfigValue<?>> OPTIONS;
 
     private MarketConfig() {
     }

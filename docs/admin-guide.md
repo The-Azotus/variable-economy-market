@@ -237,7 +237,7 @@ Catalog files live in any datapack at `data/<namespace>/market/<name>.json`, or 
 - **Several files for one item:** files are applied from lowest priority to highest: the built-in prices, then the mods' own data, then the config folder, then every other datapack (the world's datapacks, the example catalog if enabled, and packs other mods add) in their `/datapack list` order. Within one datapack or the config folder, files apply in order of their path, compared as text, and the log warns about the repeat. Each later file changes **only the fields it sets** and keeps the rest; see [Changing a built-in price](#changing-a-built-in-price).
 - **How a later file's fields combine with a lower one's:** each file's `defaults` are first filled into its own entries, and the result is laid over the lower files. So a later file's `defaults` beat a lower file's entry for the same field. A class never beats a value a file set: giving an item a new `class` in your file changes only the fields no file sets.
 - `"replace": true` on an entry makes it start over instead: every field lower files set, `class` included, is dropped, so repeat any you want to keep; fields this entry doesn't set come from its own class, the server config or the built-in defaults. Put it in `defaults` to apply it to every entry in the file. The spreadsheet import writes its files this way.
-- **Reloading:** after editing files, run `/market admin reload` to reload just the market, or `/reload` to reload all datapacks (use `/reload` after adding a new datapack). Players get the new prices at once: an open market screen and item tooltips update without reopening or rejoining.
+- **Reloading:** after editing files, run `/market admin reload` to reload just the market, or `/reload` to reload all datapacks (use `/reload` after adding a new datapack). Players get the new prices at once: an open market screen and item tooltips update without reopening or rejoining. `/market admin reload` says what changed: items newly listed or no longer listed, and items whose base price, pricing provider or stock policy changed, naming up to five of each, and how many entries were left out for problems (see [diagnose](#checking-the-catalog)). After `/reload`, the same goes to the server log. A reload never changes stock, prices' states or price history.
 - **Bad entries are skipped, not fatal.** An unknown item, an out-of-range value or a missing field skips only that entry, with a log warning naming the file and entry. (An entry that changes an item a lower file lists may leave out `base_price`.) If a lower file already lists the item, its entry stays as it was. Entries with `base_price` 0 or below are skipped with one summary warning, so a half-filled template is safe to load.
 - **A file that can't be read as JSON** (a missing brace or quote, a trailing comma inside an entry) is skipped whole, and lower files' entries for its items stay. A trailing comma after the last entry only adds an empty entry, skipped with `entry N: must be an object`. The log and `/market admin diagnose` show it as an error, `Market file … could not be read: …` (`Catalog file …` for the config folder), with the line and column of the mistake.
 
@@ -446,6 +446,22 @@ Previews and read-only commands (`info`, `diagnose`, `stats`) aren't logged. Tra
 
 `/bank admin audit` shows the newest ten in chat; `/bank admin audit 2` shows the next ten. [Core's admin guide](https://github.com/The-Azotus/variable-economy-core/blob/main/docs/admin-guide.md) describes the log in full.
 
+## Moving a market to another world or modpack
+
+Item edits, tag rules and in-game class changes are saved with the world. To use them in other worlds, or ship them in a modpack, turn them into files:
+
+1. Run `/market admin export config` (level 4). It writes `config/variable_economy/exports/<time>/`, with:
+   - `catalog/market_classes/<name>.json`: each class made or changed in game, with all its values;
+   - `catalog/market/world_edits.json`: one [catalog file](#catalog-files) with every field your item edits and tag rules set on listed items. A tag rule becomes an entry for each item it covered at the time;
+   - `server.json`: the server options you changed from their defaults (for reference; set them in the other server's config, or with [`config set`](#changing-the-server-config-in-game));
+   - `README.txt`: what the files are, and anything that couldn't be exported.
+2. Copy what's in its `catalog` folder into the [config folder](#the-config-folder-prices-for-every-world), `config/variable_economy/catalog/`, of the server or pack, and run `/market admin reload`.
+3. On the world you exported from, undo the in-game edits (`/market admin revert <item>`, `tag <tag> revert`, `class unset …`), so they don't hide the files' values.
+
+Some in-game changes can't be files, and are listed instead: items taken off the market with `remove` (leave them out of the files that list them), classes deleted or renamed in game (delete or rename the class file), and classes outside the `variable_economy` namespace (the config folder can't hold them; put them in a datapack).
+
+To move a whole market, stock and prices included, to another world, copy a [backup](#backups-and-restoring) into that world's `variable_economy/backups/` and restore it there.
+
 ## Backups and restoring
 
 `/market admin backup` saves the market's **stock**, **price factors** and **in-game edits** (item edits and tag rules) to `<world>/variable_economy/backups/<date-time>.json`. `/market admin backups` lists them, newest first.
@@ -480,6 +496,21 @@ Every listed item has a `stock_policy`:
 - `unlimited_stock: true` is the older way to write `stock_policy: unlimited` (and `false`, `finite`). It still works everywhere; where one layer sets both, `stock_policy` wins with a warning.
 
 With the server config's `transactions.partial_purchases` on, a purchase of more than there is buys what there is instead of being refused.
+
+### Managing stock in game
+
+| Command | What it does |
+| --- | --- |
+| `/market admin stock <item>` | The item's stock policy and where it was set, its stock, what players can buy and the room left, its `min_stock`, `max_stock`, `overflow`, `target_stock` and `restock`, when it next restocks, and what was bought and sold in the last 4 hours. |
+| `/market admin setstock <item> <qty>` | Sets the stock. |
+| `/market admin addstock <item> <qty>`, `takestock <item> <qty>` | Changes the stock by an amount. Taking more than there is is refused. |
+| `/market admin restock <item>` | One restocking step now, as at the next recovery step. Refused for an item that doesn't restock, or is at its `target_stock`, saying why. |
+| `/market admin clearstock <item>` | Empties the stock; the item stays listed. |
+| `/market admin stocks <empty\|low\|full> [page]` | Listed items with nothing in stock, below their `min_stock` or under a tenth of their `target_stock`, or at their `max_stock`. Click one for its stock. |
+
+- These are for listed items with a stock: unlimited items are refused (give the item another `stock_policy` first). `setstock` also takes an unlisted item, kept for if it's listed later.
+- An admin may put the stock above `max_stock` or below `min_stock`, with a warning: sales and purchases then work toward the limits, never past them.
+- They move no money: the items appear or vanish. Each change is one line in the audit log, and adds a point to the item's price chart, so a price that follows the stock (such as `stock_based`) shows the jump.
 
 ## Pricing providers
 
@@ -657,6 +688,20 @@ The screen's Browse and Buy tabs group items by category. Categories only group 
 - An item in none of the tags takes a category from the creative tab it's on, by `browse.creative_tab_fallback`: entries like `tools_and_equipment=minecraft:tools_and_utilities`. Add a mod's own tabs here, such as `tools_and_equipment=examplemod:tools`, for a mod whose items carry no common tags.
 - On screen a plain name is called by the translation `screen.variable_economy_market.category.<name>`, and a full ID by `tag.item.<namespace>.<path, with / as .>`, as mods name their tags; failing both, by its last word.
 
+### Changing the server config in game
+
+| Command | Permission | What it does |
+| --- | --- | --- |
+| `/market admin config` | 2 | Every option with its value, and its default if you changed it. Hover an option for its description; click it to start a `config set`. |
+| `/market admin config <key>` | 2 | One option: its value, default, what it allows and its description. |
+| `/market admin config set <key> <value>` | 4 | Changes an option, such as `config set pricing.floor 0.25`. |
+| `/market admin config reset <key>` | 4 | Puts an option back to its default. |
+
+- A change is checked first (the range, the choices, and for `pricing.provider` and `defaults.default_class` that the provider or class exists); a value that isn't allowed changes nothing and says why.
+- It's saved to `config/variable_economy_market-server.toml` and applies at once, as saving the file does. The rest of the file, comments included, stays as it was.
+- Lists take every entry, comma-separated: `config set browse.categories building_blocks,c:ores,miscellaneous`. `[]` is an empty list. For an empty text value, such as no default class, use `""`.
+- Each change is one line in the audit log. `set` and `reset` need level 4 because they write a file on the server's disk.
+
 Which item data doesn't stop a copy counting as plain, for market sales and the sell-price tooltips, is core's `ignored_components` setting, in `config/variable_economy-server.toml` (by default `["relics:data"]`, so relics can be sold). The data is lost with the sold item; bought items always come fresh.
 
 ## Commands
@@ -666,8 +711,12 @@ Which item data doesn't stop a copy counting as plain, for market sales and the 
 | `/market` | everyone* | Opens the Market Terminal's screen. |
 | `/market stock [item]`, `/market price <item>` | everyone* | Without an item, lists the items in stock (finite stock above 0; unlimited items aren't listed). With one, shows its stock; `price` shows its prices and price factor. |
 | `/market sell <item> <qty>`, `/market buy <item> <qty>` | everyone* | Trades without the screen, at whatever the price is when the command runs. Unlike the screen, there's no "price changed, confirm again" step. Use `BLOCK_ONLY` if you don't want players trading this way. |
+| `/market admin stock <item>` | 2 | An item's stock in full; see [Managing stock in game](#managing-stock-in-game). |
 | `/market admin setstock <item> <qty>` | 2 | Sets an item's stock. Refused for unlimited items; allowed above `max_stock`, with a warning. |
+| `/market admin addstock <item> <qty>`, `takestock <item> <qty>` | 2 | Changes an item's stock by an amount. |
+| `/market admin restock <item>` | 2 | One restocking step now. |
 | `/market admin clearstock <item>` | 2 | Empties an item's stock. |
+| `/market admin stocks <empty\|low\|full> [page]` | 2 | Lists the items that are out of stock, low, or full. |
 | `/market admin resetprice <item>`, `all [preview]` or `tag <tag> [preview]` | 2 | Puts price factors back to 1.0. |
 | `/market admin setprice`, `set`, `unset`, `remove`, `revert`, `info` | 2 | In-game editing; see [Editing prices in game](#editing-prices-in-game). |
 | `/market admin diagnose [page]` | 2 | Lists catalog problems and things worth checking; see [Checking the catalog](#checking-the-catalog). |
@@ -680,9 +729,12 @@ Which item data doesn't stop a copy counting as plain, for market sales and the 
 | `/market admin tag <tag> ...`, `/market admin tags` | 2 | Tag rules; see [Tag rules](#tag-rules-pricing-many-items-at-once). |
 | `/market admin classes` | 2 | Lists the [item classes](#item-classes), their values and how many listed items use each, which were made or edited in game, and renamed and deleted ones. In game, click a class's values to copy it as a class file. |
 | `/market admin class create\|set\|unset\|rename\|delete\|info ...` | 2 | Changes classes in game; see [Changing classes in game](#changing-classes-in-game). |
-| `/market admin reload` | 2 | Re-reads the catalog files. Stock and in-game edits are untouched. |
+| `/market admin reload` | 2 | Re-reads the catalog files and says what changed. Stock, prices and in-game edits are untouched. |
+| `/market admin config` | 2 | The server config's options; see [Changing the server config in game](#changing-the-server-config-in-game). |
+| `/market admin config set <key> <value>`, `config reset <key>` | 4 | Changes a server option, or puts it back to its default; saved to the file and applied at once. |
 | `/market admin stats [item]` | 2 | Money created and removed by the market, and items moved; see [Where the money goes](#where-the-money-goes). |
 | `/market admin export [modid]` | 4 | Writes `items.csv` and templates to `config/variable_economy/exports/<timestamp>/`. |
+| `/market admin export config` | 4 | Writes the world's in-game catalog changes as files for the config folder; see [Moving a market](#moving-a-market-to-another-world-or-modpack). |
 | `/market admin import "<path>" [config] [preview]` | 4 | Imports a priced CSV into the world's datapack, or with `config` into the config folder for every world; `preview` writes nothing. The path is relative to `config/variable_economy/`. |
 | `/market admin suggest [modid]` | 4 | Works out prices for unlisted items from their recipes and writes `suggested.csv`; see [Suggesting prices from recipes](#suggesting-prices-from-recipes). |
 

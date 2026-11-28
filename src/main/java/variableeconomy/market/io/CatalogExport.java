@@ -220,7 +220,7 @@ public final class CatalogExport {
     }
 
     /** A new timestamped folder; adds a suffix rather than reuse one, so an earlier export is never overwritten. */
-    private static Path newFolder(Path exportsRoot) throws IOException {
+    static Path newFolder(Path exportsRoot) throws IOException {
         Files.createDirectories(exportsRoot);
         String name = LocalDateTime.now().format(FOLDER_NAME);
         Path folder = exportsRoot.resolve(name);

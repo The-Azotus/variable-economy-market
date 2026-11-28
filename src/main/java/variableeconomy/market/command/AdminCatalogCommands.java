@@ -1,5 +1,8 @@
 package variableeconomy.market.command;
 
+import variableeconomy.market.service.admin.AdminViews;
+import variableeconomy.market.service.admin.MarketAdmin;
+
 import variableeconomy.market.pricing.PricingEngine;
 import variableeconomy.core.api.CoreApi;
 import variableeconomy.market.MarketSettings;
@@ -270,18 +273,7 @@ final class AdminCatalogCommands {
     }
 
     private static int clearStock(CommandContext<CommandSourceStack> ctx) {
-        Item item = item(ctx);
-        MinecraftServer server = ctx.getSource().getServer();
-        if (MarketCatalog.INSTANCE.get(item).map(CatalogEntry::unlimitedStock).orElse(false)) {
-            ctx.getSource().sendFailure(Component.literal(id(item) + " has unlimited stock, so there's nothing to clear"));
-            return 0;
-        }
-        long before = MarketStockData.get(server).getStock(id(item));
-        MarketStockData.get(server).setStock(id(item), 0);
-        MarketSync.broadcastRow(server, item);
-        CoreApi.audit().record(ctx.getSource(), "clearstock", id(item).toString(), "ok", new JsonPrimitive(before), new JsonPrimitive(0));
-        ctx.getSource().sendSuccess(() -> Component.literal("Cleared %s stock (was %d). It stays listed".formatted(id(item), before)), true);
-        return 1;
+        return AdminOutput.result(ctx, MarketAdmin.clearStock(ctx.getSource(), item(ctx)));
     }
 
     /** Catalog fields in the order {@code info} lists them. */
@@ -292,103 +284,26 @@ final class AdminCatalogCommands {
      * unlisted one, what each layer says, so the admin can see why it isn't listed.
      */
     private static int info(CommandContext<CommandSourceStack> ctx) {
-        Item item = item(ctx);
-        ResourceLocation id = id(item);
-        MinecraftServer server = ctx.getSource().getServer();
-        MarketOverrides.Snapshot overrides = MarketOverrides.get(server).snapshot();
+        AdminViews.ItemView view = MarketAdmin.item(ctx.getSource().getServer(), item(ctx));
         List<String> lines = new ArrayList<>();
-        Optional<CatalogEntry> listed = MarketCatalog.INSTANCE.get(item);
-        if (listed.isPresent()) {
-            lines.add(id + " is listed. Each field: value [where it comes from]");
-            JsonObject values = CatalogJson.toJson(listed.get());
-            PriceModel.Inputs inputs = PricingEngine.inputs(listed.get());
-            Map<String, List<FieldSource>> sources = MarketCatalog.INSTANCE.sources(item);
-            Optional<ItemClasses.ItemClass> itemClass = listed.get().itemClass().flatMap(ItemClasses::get);
-            INFO_FIELDS.forEach(field -> lines.add("  " + describeField(field, values, inputs, sources.get(field), itemClass)));
-            lines.add("  " + describeStock(listed.get(), MarketStockData.get(server).getStock(id)));
+        if (view.listed()) {
+            lines.add(view.item() + " is listed. Each field: value [where it comes from]");
+            view.fields().forEach(field -> lines.add("  " + field.describe()));
+            view.stock().ifPresent(stock -> lines.add("  " + stock.summary()));
         } else {
-            lines.add(id + " is not listed");
-            lines.add("  Catalog files: " + MarketCatalog.INSTANCE.fileEntry(item).map(AdminCatalogCommands::describe).orElse("not listed"));
-            String rules = overrides.tags().stream()
-                    .filter(rule -> CatalogOverlay.registryTag(rule.tag()).contains(item))
-                    .map(rule -> "#" + rule.tag() + " " + rule.patch())
-                    .collect(Collectors.joining(", "));
-            lines.add("  Tag rules: " + (rules.isEmpty() ? "none" : rules));
-            JsonObject own = overrides.items().get(id);
-            lines.add("  Admin edits: " + (own == null ? "none" : own.toString()));
+            lines.add(view.item() + " is not listed");
+            lines.add("  Catalog files: " + view.fileEntry().orElse("not listed"));
+            lines.add("  Tag rules: " + (view.tagRules().isEmpty() ? "none" : String.join(", ", view.tagRules())));
+            lines.add("  Admin edits: " + view.itemEdits().map(JsonObject::toString).orElse("none"));
         }
-        String problem = MarketCatalog.INSTANCE.problems().get(id);
-        if (problem != null) {
-            lines.add("  Not applied: " + problem);
-        }
+        view.problem().ifPresent(problem -> lines.add("  Not applied: " + problem));
         lines.forEach(line -> ctx.getSource().sendSuccess(() -> Component.literal(line), false));
         return 1;
     }
 
-    /**
-     * {@code markup = 0.75 [item edit; overrides 0.5 from file a:ores defaults]}. A field no layer sets shows the value
-     * from the item's class, its built-in default, the server config value, or (for min_buy_markup) the markup it
-     * follows.
-     */
-    static String describeField(String field, JsonObject values, PriceModel.Inputs inputs, List<FieldSource> layers,
-                                Optional<ItemClasses.ItemClass> itemClass) {
-        String value = field.equals("class") && values.has(field)
-                ? ItemClasses.parseId(values.get(field).getAsString()).map(ItemClasses::shortName).orElse("?")
-                : values.has(field) ? show(values.get(field)) : switch (field) {
-            case "sell_impact" -> plain(inputs.sellImpact());
-            case "buy_impact" -> plain(inputs.buyImpact());
-            case "recovery" -> plain(inputs.recovery());
-            case "floor" -> plain(inputs.floor());
-            case "ceiling" -> plain(inputs.ceiling());
-            case "min_buy_markup" -> plain(inputs.minBuyMarkup());
-            default -> "none";
-        };
-        if (layers == null || layers.isEmpty()) {
-            if (itemClass.isPresent() && itemClass.get().sets(field)) {
-                return "%s = %s [class %s]".formatted(field, value, ItemClasses.shortName(itemClass.get().id()));
-            }
-            String from = field.equals("class")
-                    ? values.has("class") ? "server config default_class" : "default"
-                    : Fields.get(field).map(Fields.Field::defaultLabel).orElse("default");
-            return "%s = %s [%s]".formatted(field, value, from);
-        }
-        StringBuilder line = new StringBuilder("%s = %s [%s".formatted(field, value, layers.get(layers.size() - 1).layer()));
-        for (int i = layers.size() - 2; i >= 0; i--) {
-            line.append(i == layers.size() - 2 ? "; overrides " : ", then ")
-                    .append(show(layers.get(i).value())).append(" from ").append(layers.get(i).layer());
-        }
-        return line.append(']').toString();
-    }
-
-    /** {@code Stock: 12 (finite; 10 for sale above min_stock 2; room for 52 more under max_stock 64)}. */
-    static String describeStock(CatalogEntry entry, long stored) {
-        StockRules rules = entry.stock();
-        if (rules.unlimited()) {
-            return "Stock: unlimited (stored %d, used if it stops being unlimited)".formatted(stored);
-        }
-        List<String> notes = new ArrayList<>();
-        notes.add(rules.policy().id());
-        if (rules.minStockInEffect() > 0) {
-            notes.add("%d for sale above min_stock %d".formatted(StockLedger.available(entry, stored).getAsLong(), rules.minStockInEffect()));
-        }
-        rules.maxStock().ifPresent(max -> notes.add(stored > max
-                ? "above max_stock %d".formatted(max)
-                : "max_stock %d, overflow %s".formatted(max, rules.overflow().id())));
-        if (rules.restocks()) {
-            notes.add("restocks %d per step up to %d".formatted(rules.restock(), rules.targetStock().getAsLong()));
-        }
-        return "Stock: %d (%s)".formatted(stored, String.join("; ", notes));
-    }
-
     /** Numbers in plain form (0.0005, not 5.0E-4; 16, not 16.0); anything else as JSON. */
     static String show(JsonElement value) {
-        if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()) {
-            return new java.math.BigDecimal(value.getAsString()).stripTrailingZeros().toPlainString();
-        }
-        if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
-            return value.getAsString();
-        }
-        return value.toString();
+        return MarketAdmin.show(value);
     }
 
     private static String plain(double value) {

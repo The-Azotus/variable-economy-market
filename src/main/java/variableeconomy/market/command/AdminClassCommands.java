@@ -232,33 +232,12 @@ final class AdminClassCommands {
         if (parsed.isEmpty() || existing(ctx, parsed.get()).isEmpty()) {
             return 0;
         }
-        ResourceLocation id = parsed.get();
-        ItemClasses.ItemClass itemClass = ItemClasses.get(id).orElseThrow();
+        variableeconomy.market.service.admin.AdminViews.ClassView view =
+                variableeconomy.market.service.admin.MarketAdmin.itemClass(ctx.getSource().getServer(), parsed.get()).orElseThrow();
         List<String> lines = new ArrayList<>();
-        lines.add("%s (%s, %d listed)%s".formatted(ItemClasses.shortName(id), switch (itemClass.origin()) {
-            case FILE -> "from its class file";
-            case EDITED_IN_GAME -> "class file with in-game edits";
-            case CREATED_IN_GAME -> "made in game";
-        }, members(id).size(), itemClass.description().isEmpty() ? "" : " - " + itemClass.description()));
-        JsonObject edits = MarketOverrides.get(ctx.getSource().getServer()).classEdit(id).map(MarketOverrides.ClassEdit::values)
-                .orElse(new JsonObject());
-        Optional<ItemClasses.ItemClass> file = ItemClasses.fromFile(id);
-        for (Fields.Field field : Fields.ALL) {
-            if (!itemClass.sets(field.name())) {
-                continue;
-            }
-            String value = AdminCatalogCommands.show(itemClass.values().get(field.name()));
-            String from = edits.has(field.name())
-                    ? file.filter(f -> f.sets(field.name())).map(f -> "in game; overrides " + AdminCatalogCommands.show(f.values().get(field.name()))
-                    + " from the file").orElse("in game")
-                    : "file";
-            lines.add("  %s = %s [%s]".formatted(field.name(), value, from));
-        }
-        ItemClasses.aliases().forEach((alias, target) -> {
-            if (ItemClasses.resolve(alias).equals(id)) {
-                lines.add("  Also found by its old name " + ItemClasses.shortName(alias));
-            }
-        });
+        lines.add(view.heading());
+        view.fields().forEach(field -> lines.add("  " + field.describe()));
+        view.oldNames().forEach(old -> lines.add("  Also found by its old name " + old));
         lines.forEach(line -> ctx.getSource().sendSuccess(() -> Component.literal(line), false));
         return 1;
     }

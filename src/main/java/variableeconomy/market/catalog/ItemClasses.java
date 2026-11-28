@@ -31,7 +31,8 @@ import java.util.TreeMap;
  * if they named none.
  */
 public final class ItemClasses {
-    private static final String DESCRIPTION = "description";
+    /** The class file field holding its description. */
+    public static final String DESCRIPTION = "description";
 
     /** Where a class comes from. */
     public enum Origin { FILE, EDITED_IN_GAME, CREATED_IN_GAME }

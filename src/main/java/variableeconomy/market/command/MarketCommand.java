@@ -133,6 +133,7 @@ public final class MarketCommand {
                         .then(Commands.literal("export")
                                 .requires(source -> source.hasPermission(Commands.LEVEL_OWNERS))
                                 .executes(ctx -> export(ctx, Optional.empty()))
+                                .then(Commands.literal("config").executes(AdminConfigCommands::exportConfig))
                                 .then(Commands.argument("modid", StringArgumentType.word())
                                         .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
                                                 BuiltInRegistries.ITEM.keySet().stream().map(ResourceLocation::getNamespace).distinct(), builder))
@@ -161,6 +162,8 @@ public final class MarketCommand {
                                                                              CommandBuildContext context) {
         AdminCatalogCommands.addTo(admin, context);
         AdminBackupCommands.addTo(admin);
+        AdminStockCommands.addTo(admin, context);
+        AdminConfigCommands.addTo(admin);
         return admin;
     }
 
@@ -281,23 +284,8 @@ public final class MarketCommand {
     }
 
     private static int setStock(CommandContext<CommandSourceStack> ctx) {
-        Item item = item(ctx);
-        long qty = LongArgumentType.getLong(ctx, "qty");
-        if (MarketCatalog.INSTANCE.get(item).map(CatalogEntry::unlimitedStock).orElse(false)) {
-            ctx.getSource().sendFailure(Component.literal(("%s has unlimited stock in the market catalog, so its stock can't be set. "
-                    + "Give it another stock_policy first, such as /market admin set %s stock_policy finite.").formatted(id(item), id(item))));
-            return 0;
-        }
-        long before = MarketStockData.get(ctx.getSource().getServer()).getStock(id(item));
-        MarketStockData.get(ctx.getSource().getServer()).setStock(id(item), qty);
-        MarketSync.broadcastRow(ctx.getSource().getServer(), item);
-        CoreApi.audit().record(ctx.getSource(), "setstock", id(item).toString(), "ok", new JsonPrimitive(before), new JsonPrimitive(qty));
-        java.util.OptionalLong max = MarketCatalog.INSTANCE.get(item).map(entry -> entry.stock().maxStock()).orElse(java.util.OptionalLong.empty());
-        String listed = MarketCatalog.INSTANCE.get(item).isEmpty() ? " (warning: not listed in the catalog)"
-                : max.isPresent() && qty > max.getAsLong()
-                ? " (above its max_stock %d: no sale adds to it until players buy it below that)".formatted(max.getAsLong()) : "";
-        ctx.getSource().sendSuccess(() -> Component.literal("Set %s stock to %d%s".formatted(id(item), qty, listed)), true);
-        return 1;
+        return AdminOutput.result(ctx, variableeconomy.market.service.admin.MarketAdmin.setStock(ctx.getSource(), item(ctx),
+                LongArgumentType.getLong(ctx, "qty")));
     }
 
     private static int resetPrice(CommandContext<CommandSourceStack> ctx) {
@@ -830,11 +818,10 @@ public final class MarketCommand {
      * picked up; a newly added datapack still needs /reload. Stock is never touched apart from seeding new items.
      */
     private static int reload(CommandContext<CommandSourceStack> ctx) {
-        var server = ctx.getSource().getServer();
-        int count = MarketCatalog.INSTANCE.reloadNow(server.getResourceManager());
-        MarketModule.catalogReloaded(server);
-        CoreApi.audit().record(ctx.getSource(), "reload", "catalog", "ok: %d entries".formatted(count), null, null);
-        ctx.getSource().sendSuccess(() -> Component.literal("Reloaded market catalog: %d entries".formatted(count)), true);
-        return count;
+        variableeconomy.market.service.admin.AdminViews.ReloadSummary summary =
+                variableeconomy.market.service.admin.MarketAdmin.reload(ctx.getSource());
+        ctx.getSource().sendSuccess(() -> Component.literal("Reloaded market catalog: %d entries".formatted(summary.listed())), true);
+        summary.describe().forEach(line -> ctx.getSource().sendSuccess(() -> Component.literal("  " + line), false));
+        return summary.listed();
     }
 }

@@ -1,5 +1,9 @@
 package variableeconomy.market.command;
 
+import variableeconomy.market.service.admin.AdminViews;
+import variableeconomy.market.service.admin.AdminViews.PricingReport;
+import variableeconomy.market.service.admin.MarketAdmin;
+
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -87,61 +91,46 @@ final class AdminPricingCommands {
     private static int explain(CommandContext<CommandSourceStack> ctx, int quantity) {
         Item item = ItemArgument.getItem(ctx, "item").getItem();
         String id = BuiltInRegistries.ITEM.getKey(item).toString();
-        Optional<CatalogEntry> listed = MarketCatalog.INSTANCE.get(item);
-        if (listed.isEmpty()) {
+        Optional<PricingReport> found = MarketAdmin.pricing(ctx.getSource().getServer(), item, quantity);
+        if (found.isEmpty()) {
             ctx.getSource().sendFailure(Component.literal(id + " is not listed"));
             return 0;
         }
-        CatalogEntry entry = listed.get();
-        MinecraftServer server = ctx.getSource().getServer();
-        MarketStockData market = MarketStockData.get(server);
-        long now = MarketStockData.now(server);
+        PricingReport report = found.get();
         List<String> lines = new ArrayList<>();
-        List<FieldSource> layers = MarketCatalog.INSTANCE.sources(item).getOrDefault("pricing", List.of());
-        String layer = layers.isEmpty() ? "the server config" : layers.get(layers.size() - 1).layer();
-        PricingProvider provider = PricingEngine.providerFor(entry);
-        String how = !entry.dynamic() ? "fixed (dynamic is false)"
-                : PricingEngine.missingProvider(entry).map(missing -> Providers.shortName(provider.id()) + ", because "
-                + missing + " (from " + layer + ") isn't installed")
-                .orElse(Providers.shortName(provider.id()) + " (from " + layer + ")");
+        String provider = Providers.shortName(report.provider());
+        String how = !report.dynamic() ? "fixed (dynamic is false)"
+                : report.missingProvider().map(missing -> provider + ", because " + missing + " (from " + report.layer() + ") isn't installed")
+                .orElse(provider + " (from " + report.layer() + ")");
         lines.add(id + " is priced by " + how);
-        if (entry.pricing().rawParams().size() > 0 && provider.id().equals(entry.pricing().provider())) {
-            lines.add("  settings: " + entry.pricing().rawParams());
-        }
-        PricingEngine.Priced priced;
-        try {
-            priced = PricingEngine.at(market, MarketActivity.get(server), entry, now);
-        } catch (PricingException e) {
-            lines.add("  its pricing fails: " + e.getMessage());
+        report.settings().ifPresent(settings -> lines.add("  settings: " + settings));
+        if (report.readFailure().isPresent()) {
+            lines.add("  its pricing fails: " + report.readFailure().get());
             send(ctx, lines);
             return 0;
         }
-        EngineContext c = priced.context();
-        lines.add("  state: " + (priced.state().values().isEmpty() ? "none" : priced.state().values().toString())
-                + (c.lastUpdate() >= 0 ? ", last written " + c.ticksSinceUpdate() + " ticks ago" : ", at rest"));
-        String stock = c.stock().isPresent() ? c.stock().getAsLong() + " (" + entry.stock().policy().id() + ")" : "unlimited";
-        long hour = 60 * MarketActivity.MINUTE;
+        lines.add("  state: " + (report.state().values().isEmpty() ? "none" : report.state().values().toString())
+                + (report.ticksSinceUpdate() >= 0 ? ", last written " + report.ticksSinceUpdate() + " ticks ago" : ", at rest"));
+        AdminViews.PricingInputs in = report.inputs().orElseThrow();
+        String stock = in.stock().isPresent() ? in.stock().getAsLong() + " (" + in.policy().id() + ")" : "unlimited";
         lines.add("  inputs: base %d, markup %s, sell fee %s, floor %s, ceiling %s, stock %s, last hour %d bought / %d sold"
-                .formatted(entry.basePrice(), Fields.plain(entry.markup()), Fields.plain(entry.sellFee()), Fields.plain(c.floor()),
-                        Fields.plain(c.ceiling()), stock, c.history().bought(hour), c.history().sold(hour)));
-        try {
-            PricingEngine.Explained explained = PricingEngine.explain(priced);
-            lines.add("  provider gives: " + describe(explained.raw())
-                    + (explained.raw().isReference() ? " (pays " + plain(explained.pays()) + ", charges " + plain(explained.charges()) + " with fees)" : ""));
-            lines.add("  checks: " + (explained.applied().isEmpty() ? "none changed it" : String.join("; ", explained.applied())));
+                .formatted(in.basePrice(), Fields.plain(in.markup()), Fields.plain(in.sellFee()), Fields.plain(in.floor()),
+                        Fields.plain(in.ceiling()), stock, in.boughtLastHour(), in.soldLastHour()));
+        if (report.answer().isPresent()) {
+            AdminViews.PricingAnswer answer = report.answer().get();
+            lines.add("  provider gives: " + describe(answer.raw())
+                    + (answer.raw().isReference() ? " (pays " + plain(answer.pays()) + ", charges " + plain(answer.charges()) + " with fees)" : ""));
+            lines.add("  checks: " + (answer.applied().isEmpty() ? "none changed it" : String.join("; ", answer.applied())));
             lines.add("  next unit: the market pays %s, charges %s (exact; an order is rounded once)".formatted(
-                    plain(PricingEngine.unitPays(priced)), plain(PricingEngine.unitCharges(priced))));
-            lines.add("  index: " + Math.round(PricingEngine.index(priced) * 1000) / 10.0 + "% of normal; lowest charge for add-ons: "
-                    + PricingEngine.lowestUnitCharge(priced).map(AdminPricingCommands::plain).orElse("none (not for sale)"));
-            if (quantity > 0) {
-                PricingEngine.Order sold = PricingEngine.sell(priced, quantity);
-                PricingEngine.Order bought = PricingEngine.buy(priced, quantity);
-                lines.add("  %d units: selling pays %s, buying costs %s (before stock and money checks)".formatted(quantity,
-                        sold.overflow() ? "too much" : sold.total(), bought.overflow() ? "too much" : bought.total()));
+                    plain(answer.unitPays()), plain(answer.unitCharges())));
+            lines.add("  index: " + Math.round(answer.index() * 1000) / 10.0 + "% of normal; lowest charge for add-ons: "
+                    + answer.lowestCharge().map(AdminPricingCommands::plain).orElse("none (not for sale)"));
+            if (answer.quantity() > 0) {
+                lines.add("  %d units: selling pays %s, buying costs %s (before stock and money checks)".formatted(answer.quantity(),
+                        answer.sellTotal().map(String::valueOf).orElse("too much"), answer.buyTotal().map(String::valueOf).orElse("too much")));
             }
-        } catch (PricingException e) {
-            lines.add("  its pricing fails: " + e.getMessage() + " (trades are refused)");
         }
+        report.priceFailure().ifPresent(failure -> lines.add("  its pricing fails: " + failure + " (trades are refused)"));
         send(ctx, lines);
         return 1;
     }
