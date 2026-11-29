@@ -13,6 +13,7 @@ import variableeconomy.market.catalog.CatalogEntry;
 import variableeconomy.market.catalog.Fields;
 import variableeconomy.market.data.MarketActivity;
 import variableeconomy.market.data.MarketStockData;
+import variableeconomy.market.stock.StockLedger;
 import variableeconomy.market.service.PriceModel;
 
 import java.math.BigDecimal;
@@ -152,8 +153,15 @@ public final class PricingEngine {
 
     /** Pricing for a simulation or a check: the given state and stock, no saved data and no recent activity. */
     public static Priced simulated(CatalogEntry entry, ProviderState state, OptionalLong stock) {
+        return simulated(entry, state, stock, 0, 0);
+    }
+
+    /** As {@link #simulated(CatalogEntry, ProviderState, OptionalLong)}, with {@code bought} and {@code sold} units of recent trading. */
+    public static Priced simulated(CatalogEntry entry, ProviderState state, OptionalLong stock, long bought, long sold) {
         PricingProvider provider = providerFor(entry);
-        EngineContext ctx = context(entry, provider, stock, 0, -1, Activity.none(0));
+        Activity none = Activity.none(0);
+        Activity activity = new Activity(none.saved(), none.history(), 0, bought, sold);
+        EngineContext ctx = context(entry, provider, stock, 0, -1, activity);
         return guard(entry, () -> new Priced(entry, provider, ctx, state, provider.start(ctx, state), 0));
     }
 
@@ -176,14 +184,20 @@ public final class PricingEngine {
         return totals;
     }
 
-    /** The least one unit could ever cost to buy: the provider's bound, raised to the item's {@code min_price}. */
+    /**
+     * The least one unit could ever cost to buy: the provider's bound, held between the item's {@code min_price} and
+     * {@code max_price} as every charge is.
+     */
     public static Optional<BigDecimal> lowestUnitCharge(Priced priced) {
         if (!priced.entry().canBuy()) {
             return Optional.empty();
         }
         BigDecimal floor = priced.entry().minPrice().map(BigDecimal::valueOf).orElse(BigDecimal.ZERO);
-        Optional<BigDecimal> bound = providerBound(priced);
-        return Optional.of(bound.map(b -> b.max(floor)).orElse(floor));
+        BigDecimal lowest = providerBound(priced).map(b -> b.max(floor)).orElse(floor);
+        if (priced.entry().maxPrice().isPresent()) {
+            lowest = lowest.min(BigDecimal.valueOf(priced.entry().maxPrice().get()));
+        }
+        return Optional.of(lowest);
     }
 
     /** The provider's own lower bound on a unit's charge, before {@code min_price}; empty if it can't say. */
@@ -198,9 +212,9 @@ public final class PricingEngine {
             return own.get();
         }
         BigDecimal now = unitPays(priced);
-        ProviderState rest = priced.provider().rest(priced.context());
-        BigDecimal normal = checked(priced.provider(), priced.context().withSide(PricingContext.Side.SELL),
-                priced.provider().start(priced.context(), rest)).pays();
+        ProviderState rest = guard(priced.entry(), () -> priced.provider().rest(priced.context()));
+        ProviderState start = guard(priced.entry(), () -> priced.provider().start(priced.context(), rest));
+        BigDecimal normal = checked(priced.provider(), priced.context().withSide(PricingContext.Side.SELL), start).pays();
         return normal.signum() == 0 ? 1.0 : now.doubleValue() / normal.doubleValue();
     }
 
@@ -212,7 +226,14 @@ public final class PricingEngine {
         if (order.after().equals(priced.state())) {
             return false;
         }
-        ProviderState rest = priced.provider().rest(priced.context());
+        // Runs after the trade's money and items have moved, so nothing here may fail: a provider that can't say what
+        // rest is gets its state stored as it is.
+        ProviderState rest;
+        try {
+            rest = guard(priced.entry(), () -> priced.provider().rest(priced.context()));
+        } catch (PricingException e) {
+            rest = null;
+        }
         if (order.after().equals(rest)) {
             market.clearPrice(priced.entry().itemId(), priced.provider().id());
         } else {
@@ -263,7 +284,9 @@ public final class PricingEngine {
                 }
                 state = next;
                 if (stock.isPresent()) {
-                    stock = OptionalLong.of(Math.max(0, stock.getAsLong() + (buy ? -1 : 1)));
+                    // As the stock really moves: a sale past max_stock with overflow destroy leaves it at the maximum.
+                    long now = stock.getAsLong();
+                    stock = OptionalLong.of(buy ? Math.max(0, now - 1) : StockLedger.afterOneSale(priced.entry(), now));
                 }
                 activity = activity.plusOne(buy);
             }

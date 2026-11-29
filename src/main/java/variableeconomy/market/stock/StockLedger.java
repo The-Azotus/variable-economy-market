@@ -61,6 +61,16 @@ public final class StockLedger {
         return stockAfterSale(entry, stock, qty).isPresent() ? MarketService.Result.OK : MarketService.Result.TOO_LARGE;
     }
 
+    /** The stock after selling one unit, for pricing an order unit by unit (unchanged if it would overflow). */
+    public static long afterOneSale(CatalogEntry entry, long stock) {
+        return afterSale(entry, stock, 1);
+    }
+
+    /** The stock after selling {@code qty}, for pricing (unchanged if it would overflow). */
+    public static long afterSale(CatalogEntry entry, long stock, int qty) {
+        return stockAfterSale(entry, stock, qty).orElse(stock);
+    }
+
     /** The stock after a sale; empty if it would overflow. Unlimited stock is never changed. */
     private static OptionalLong stockAfterSale(CatalogEntry entry, long stock, int qty) {
         StockRules rules = entry.stock();

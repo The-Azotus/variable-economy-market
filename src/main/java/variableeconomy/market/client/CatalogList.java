@@ -64,9 +64,10 @@ final class CatalogList {
     }
 
     /**
-     * The catalog rows matching {@code query} and {@code also} that {@code filter} shows, in {@code sort}'s order.
+     * The catalog rows matching {@code query} and {@code also} that {@code filter} shows (every one {@code also} accepts
+     * when it's null), in {@code sort}'s order.
      */
-    void rebuild(String query, MarketListing.Filter filter, MarketListing.Sort sort, Predicate<MarketPayloads.Row> also) {
+    void rebuild(String query, @Nullable MarketListing.Filter filter, MarketListing.Sort sort, Predicate<MarketPayloads.Row> also) {
         shown.clear();
         hiddenForStock = 0;
         searching = !query.isBlank();
@@ -74,7 +75,7 @@ final class CatalogList {
             if (!MarketScreen.matches(row.item(), query) || !also.test(row)) {
                 continue;
             }
-            if (MarketListing.shows(filter, row, ClientMarketState.held(row.item()))) {
+            if (filter == null || MarketListing.shows(filter, row, ClientMarketState.held(row.item()))) {
                 shown.add(row);
             } else if (MarketListing.hiddenForStock(filter, row)) {
                 hiddenForStock++;

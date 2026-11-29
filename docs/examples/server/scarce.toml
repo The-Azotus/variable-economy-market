@@ -1,0 +1,22 @@
+# A scarce market: the market holds only what players sell it, keeps a fee on every sale,
+# and prices move fast. Copy the values you want into config/variable_economy_market-server.toml.
+
+[pricing]
+	sell_impact = 0.002
+	buy_impact = 0.002
+	recovery = 0.02
+	floor = 0.2
+	ceiling = 5.0
+	provider = "stock_based"
+
+[defaults]
+	markup = 0.6
+	sell_fee = 0.05
+
+[stock]
+	policy = "PLAYER_SUPPLIED"
+	max_stock = 10000
+	overflow = "REFUSE"
+
+[transactions]
+	partial_purchases = true

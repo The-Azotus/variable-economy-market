@@ -308,9 +308,9 @@ A provider prices **one unit at a time from a state** the market keeps for each 
 2. The item's `min_price` and `max_price` hold it within limits.
 3. A charge below the payout is raised to it, so the market never sells a unit for less than it pays.
 
-**Round trips.** Buying N and selling them straight back, or the reverse, must not pay. Price a sale at the state before the unit and a purchase at the state after it: both directions then walk the same states, and with the checks above a round trip can't profit. The market simulates round trips on every item priced by a provider that isn't its own, at start, at reload and in `/market admin diagnose`, and warns about any that profit; it doesn't refuse them.
+**Round trips.** Buying N and selling them straight back, or the reverse, must not pay. Price a sale at the state before the unit and a purchase at the state after it: both directions then walk the same states, and with the checks above a round trip can't profit. Recent trading (`history()`) counts units bought and sold separately, so a provider that reads it must make sure the resale after a purchase is priced no higher than the purchase was, for example by reading the net of the two, as the example below does. The market simulates round trips on every item priced by a provider that isn't its own, at start, at reload and in `/market admin diagnose`, and warns about any that profit; it doesn't refuse them.
 
-**Add-ons that pay for items.** `lowestCharge` is the least one unit could ever cost to buy; add-ons such as contracts stay below it (`MarketPrices.lowestBuyCost`), so they never pay more for an item than the market charges. Return it if you can. Empty means you can't say: those add-ons then use the item's `min_price`, or 0.
+**Add-ons that pay for items.** `lowestCharge` is the least one unit could ever cost to buy; add-ons such as contracts stay below it (`MarketPrices.lowestBuyCost`, which also holds it within the item's `min_price` and `max_price`, as every charge is), so they never pay more for an item than the market charges. Return it if you can. Empty means you can't say: those add-ons then use the item's `min_price`, or 0.
 
 ### What a provider can read
 
@@ -321,10 +321,10 @@ A provider prices **one unit at a time from a state** the market keeps for each 
 | `itemId`, `item`, `itemClass` | The item and its class |
 | `basePrice`, `markup`, `sellFee`, `floor`, `ceiling`, `recovery` | The item's fields, with the server's defaults filled in |
 | `minPrice`, `maxPrice` | The item's limits, applied by the market after the provider |
-| `stockPolicy`, `stock` | How its stock behaves, and the stock at this unit (empty when unlimited) |
+| `stockPolicy`, `stock` | How its stock behaves, and the stock before this unit (empty when unlimited); a purchase leaves one fewer, so price it at `stock - 1` |
 | `startStock`, `minStock`, `maxStock`, `targetStock` | Its stock settings |
 | `side` | `SELL`, `BUY` or `NONE` |
-| `now`, `ticksSinceUpdate` | The market's clock (overworld game time), and how long ago the item's state was last written |
+| `now`, `ticksSinceUpdate` | The market's clock (overworld game time), and how long ago the item's state was last written (0 while none is stored: never traded, or recovered back to rest) |
 | `number(name)`, `text(name)` | The item's settings for your provider, from its `pricing` object |
 | `history()` | A `PriceHistoryView`: `bought(ticks)` and `sold(ticks)`, the units players bought and sold in the last so many ticks (by the minute, up to four hours); `indexPoints()`, how the price stood against normal at each recovery step (up to 64); `lastBuyPrice()` and `lastSellPrice()`, a unit's average in the last purchase and sale |
 
@@ -392,6 +392,10 @@ public final class RecentDemandProvider implements PricingProvider {
 ```
 
 It keeps no state of its own (recent trading is the market's), so it doesn't override `afterSale`, `afterPurchase`, `recover` or `rest`. A provider with state returns a new `ProviderState` from them, such as `state.with("v", state.get("v", 0) + 1)`.
+
+### More examples
+
+Two example providers are compiled and traded by the market's own tests, so they always work with the market as it is: [`RecentDemandProvider`](../src/gametest/java/variableeconomy/market/gametest/examples/RecentDemandProvider.java), the one above, and [`StockBandsProvider`](../src/gametest/java/variableeconomy/market/gametest/examples/StockBandsProvider.java), which steps the price by how much the market holds and declares four settings with their ranges and defaults.
 
 ### Testing it
 
@@ -512,11 +516,11 @@ Its prices ship in its jar at `data/questcoins/market/questcoins.json`, as in [P
 
 The market's API changes. Core's are in [core's add-on guide](https://github.com/The-Azotus/variable-economy-core/blob/main/docs/api.md).
 
-- **Unreleased:**
+- **0.7.0 (unreleased):** requires core 0.6.3 or a later 0.6.x. Nothing an add-on calls was removed or renamed; check the meaning of `MarketQuote.factor` and `lowestBuyCost` if you use them, and treat result values you don't know as "didn't happen".
   - New package `variableeconomy.market.api.pricing`, version 1: `PricingProvider`, `ProviderInfo`, `ProviderParam`, `PricingContext`, `PriceHistoryView`, `ProviderState`, `UnitPrices`, `PricingException`, `PricingApi` and `RegisterPricingProvidersEvent`. See [Pricing providers](#pricing-providers).
   - New `MarketResult.PRICING_FAILED`: the item's price couldn't be worked out (its pricing provider failed); nothing changed. The price totals (`sellTotal`, `buyTotal`, `normalSellTotal`, `lowestBuyCost`) are empty then, and `quote` too.
   - `MarketQuote.factor` is how the price stands against normal, 1.0 being normal: the supply-and-demand factor for the default `price_factor` pricing, and each other provider's own measure.
-  - `lowestBuyCost` is the provider's lower bound on a unit's charge, or the item's `min_price` if higher. For the default pricing it is unchanged.
+  - `lowestBuyCost` is the provider's lower bound on a unit's charge, held within the item's `min_price` and `max_price` as every charge is. For the default pricing it is unchanged, except for an unlimited item with `dynamic: false` and a `min_buy_markup` below its `markup`: 0.6.2 reported the `min_buy_markup` price, though such an item always charges its full markup; it now reports that.
   - New `MarketResult.STOCK_FULL`: a sale refused because the item's stock is at its `max_stock`. Treat values you don't know as "didn't happen", as before.
   - `MarketQuote.stock` is what players can buy: the stock above the item's `min_stock` (the same as before for items without one).
   - With the server's `partial_purchases` on, `buy` of more than is in stock buys what there is; `TradeResult.quantity` says how many.

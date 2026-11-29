@@ -82,9 +82,11 @@ public final class ShipmentService {
         if (lines.isEmpty() || lines.size() > MAX_LINES) {
             return Outcome.refused(Result.INVALID_QUANTITY);
         }
-        Set<ResourceLocation> seen = new HashSet<>();
+        // By the item each name resolves to, so a registry alias can't name one item twice.
+        Set<Object> seen = new HashSet<>();
         for (Line line : lines) {
-            if (!seen.add(line.item())) {
+            Object item = BuiltInRegistries.ITEM.getOptional(line.item()).<Object>map(i -> i).orElse(line.item());
+            if (!seen.add(item)) {
                 // The screen sends each item once; two lines for one item would be priced as if the other weren't there.
                 return Outcome.refused(Result.INVALID_QUANTITY);
             }

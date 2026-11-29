@@ -81,7 +81,8 @@ final class AdminStockCommands {
             send(ctx, "  Always in stock; what players sell leaves the game (stored %d, used if it stops being unlimited)".formatted(view.stock()));
         } else {
             send(ctx, "  Stock %d: players can buy %d; %s".formatted(view.stock(), view.available().orElse(0),
-                    view.room().isPresent() ? "room for %d more".formatted(view.room().getAsLong()) : "no maximum"));
+                    view.room().isPresent() ? "room for %d more".formatted(view.room().getAsLong())
+                            : view.maxStock().isPresent() ? "sales past the maximum are destroyed" : "no maximum"));
             send(ctx, "  min_stock %d, max_stock %s, overflow %s, target_stock %s, restock %d".formatted(view.minStock(),
                     limit(view.maxStock()), view.overflow().id(), limit(view.targetStock()), view.restock()));
             send(ctx, view.restocks()

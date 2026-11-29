@@ -1,0 +1,30 @@
+{
+  "entries": [
+    {
+      "item": "minecraft:lapis_lazuli",
+      "base_price": 12,
+      "class": "common_resource",
+      "stock_policy": "finite",
+      "start_stock": 64,
+      "target_stock": 64,
+      "restock": 4,
+      "min_price": 6,
+      "pricing": {
+        "provider": "expression",
+        "formula": "base_price * price_factor * clamp(target_stock / max(stock, 1), 0.5, 2)"
+      }
+    },
+    {
+      "item": "minecraft:carrot",
+      "base_price": 2,
+      "class": "farmable",
+      "min_price": 1,
+      "pricing": {
+        "provider": "expression",
+        "buy_formula": "base_price * (1.5 + max(net_volume, 0) / 500)",
+        "sell_formula": "base_price * 0.9",
+        "window": 30
+      }
+    }
+  ]
+}

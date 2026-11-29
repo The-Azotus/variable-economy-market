@@ -1,0 +1,30 @@
+{
+  "entries": [
+    {
+      "item": "minecraft:diamond",
+      "base_price": 512,
+      "class": "rare_resource",
+      "stock_policy": "finite",
+      "start_stock": 32,
+      "min_stock": 4,
+      "max_stock": 256,
+      "target_stock": 32,
+      "restock": 2,
+      "overflow": "refuse"
+    },
+    {
+      "item": "minecraft:iron_ingot",
+      "base_price": 32,
+      "class": "common_processed",
+      "stock_policy": "player_supplied",
+      "max_stock": 2000,
+      "overflow": "destroy"
+    },
+    {
+      "item": "minecraft:cobblestone",
+      "base_price": 1,
+      "class": "common_resource",
+      "stock_policy": "unlimited"
+    }
+  ]
+}

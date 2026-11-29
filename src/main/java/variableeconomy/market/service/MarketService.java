@@ -478,8 +478,8 @@ public final class MarketService {
             PricingEngine.Priced priced = PricingEngine.at(market, MarketActivity.get(server), entry, now);
             market.recordHistory(entry.itemId(), PricingEngine.index(priced), PricingEngine.unitPays(priced).doubleValue(),
                     PricingEngine.unitCharges(priced).doubleValue(), now, MarketSettings.intervalTicks());
-        } catch (PricingException | ArithmeticException e) {
-            // The history simply skips this point.
+        } catch (RuntimeException e) {
+            // The history simply skips this point (it runs inside trades, after their changes, so it may not throw).
         }
     }
 
@@ -517,8 +517,8 @@ public final class MarketService {
                             && priced.stored().equals(priced.provider().rest(priced.context()))) {
                         market.setPrice(id, null);
                     }
-                } catch (PricingException e) {
-                    // Logged by the engine; the state stays.
+                } catch (RuntimeException e) {
+                    // A provider that fails here keeps its state; the engine logs its pricing failures.
                 }
             });
         }

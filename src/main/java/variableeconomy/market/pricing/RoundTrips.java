@@ -3,6 +3,7 @@ package variableeconomy.market.pricing;
 import variableeconomy.market.api.pricing.PricingException;
 import variableeconomy.market.api.pricing.ProviderState;
 import variableeconomy.market.catalog.CatalogEntry;
+import variableeconomy.market.stock.StockLedger;
 
 import java.util.List;
 import java.util.Optional;
@@ -29,13 +30,17 @@ public final class RoundTrips {
                     PricingEngine.Priced priced = PricingEngine.simulated(entry, start, stock);
                     // Buy, then sell back.
                     PricingEngine.Order bought = PricingEngine.buy(priced, size);
-                    PricingEngine.Order resold = PricingEngine.sell(PricingEngine.simulated(entry, bought.after(), shift(stock, -size)), size);
+                    // The second leg sees the first one's units in the recent activity, as a real trade would.
+                    PricingEngine.Order resold = PricingEngine.sell(PricingEngine.simulated(entry, bought.after(), shift(stock, -size),
+                            size, 0), size);
                     if (resold.total() > bought.total()) {
                         return Optional.of("buying %d for %d and selling them back for %d".formatted(size, bought.total(), resold.total()));
                     }
                     // Sell, then buy back.
                     PricingEngine.Order sold = PricingEngine.sell(priced, size);
-                    PricingEngine.Order boughtBack = PricingEngine.buy(PricingEngine.simulated(entry, sold.after(), shift(stock, size)), size);
+                    OptionalLong afterSale = stock.isPresent()
+                            ? OptionalLong.of(StockLedger.afterSale(entry, stock.getAsLong(), size)) : stock;
+                    PricingEngine.Order boughtBack = PricingEngine.buy(PricingEngine.simulated(entry, sold.after(), afterSale, 0, size), size);
                     if (sold.total() > boughtBack.total()) {
                         return Optional.of("selling %d for %d and buying them back for %d".formatted(size, sold.total(), boughtBack.total()));
                     }

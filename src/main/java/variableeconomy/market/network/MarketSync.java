@@ -197,14 +197,7 @@ public final class MarketSync {
             return;
         }
         Optional<Item> item = BuiltInRegistries.ITEM.getOptional(request.item());
-        MarketService.TradeResult result;
-        if (item.isEmpty()) {
-            result = new MarketService.TradeResult(MarketService.Result.NOT_LISTED, 0, 0, 0);
-        } else if (request.buy()) {
-            result = MarketService.tryBuy(player, item.get(), request.quantity(), MarketService.Expected.orBetter(request.quotedTotal()));
-        } else {
-            result = MarketService.trySell(player, item.get(), request.quantity(), MarketService.Expected.orBetter(request.quotedTotal()));
-        }
+        MarketService.TradeResult result = trade(player, request);
 
         PacketDistributor.sendToPlayer(player, new MarketPayloads.TradeOutcome(
                 request.buy(), request.item(), result.result(), result.quantity(), result.total()));
@@ -249,6 +242,22 @@ public final class MarketSync {
     }
 
     /** A Shipping Bin request sold through {@link ShipmentService}. */
+    /** Makes a screen's trade request, without answering it. */
+    public static MarketService.TradeResult trade(ServerPlayer player, MarketPayloads.TradeRequest request) {
+        Optional<Item> item = BuiltInRegistries.ITEM.getOptional(request.item());
+        if (item.isEmpty()) {
+            return new MarketService.TradeResult(MarketService.Result.NOT_LISTED, 0, 0, 0);
+        }
+        if (request.buy()) {
+            return MarketService.tryBuy(player, item.get(), request.quantity(), MarketService.Expected.orBetter(request.quotedTotal()));
+        }
+        if (!MarketSettings.bulkSelling()) {
+            // The screen sells only from the Shipping Bin, which the server config can turn off.
+            return new MarketService.TradeResult(MarketService.Result.SELL_DISABLED, 0, 0, 0);
+        }
+        return MarketService.trySell(player, item.get(), request.quantity(), MarketService.Expected.orBetter(request.quotedTotal()));
+    }
+
     public static ShipmentService.Outcome shipment(ServerPlayer player, MarketPayloads.ShipmentRequest request) {
         List<ShipmentService.Line> lines = request.lines().stream()
                 .map(line -> new ShipmentService.Line(line.item(), line.quantity(), line.quotedTotal()))

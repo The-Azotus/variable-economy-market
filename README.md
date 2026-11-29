@@ -128,8 +128,13 @@ The market's settings are in `config/variable_economy_market-server.toml`, creat
 | `[pricing]` `sell_impact`, `buy_impact` | `0.0005`, `0.0005` | How much each unit sold lowers the price, and each unit bought raises it. |
 | `[pricing]` `recovery`, `interval_ticks` | `0.05`, `1200` | How much of the way back to normal a price moves at each step, and how often steps happen (1,200 ticks is one minute). |
 | `[pricing]` `floor`, `ceiling` | `0.2`, `5.0` | How low and how high a price can go, as a share of its base price. |
+| `[pricing]` `provider` | `price_factor` | How items are priced unless their class or entry says otherwise: `price_factor`, `fixed`, `stock_based` or `supply_demand`. |
+| `[defaults]` `markup`, `sell_fee`, `can_sell`, `can_buy`, `dynamic`, `default_class` | `0.5`, `0.0`, `true`, `true`, `true`, none | Those fields' defaults. |
+| `[stock]` `policy`, `start_stock`, `min_stock`, `max_stock`, `overflow` | `FINITE`, `0`, `0`, no limit, `REFUSE` | The default stock policy and limits. |
+| `[transactions]` `partial_purchases`, `bulk_selling` | `false`, `true` | Whether a purchase of more than is in stock buys what there is, and whether players may sell from the Shipping Bin. |
+| `[browse]` `categories`, `creative_tab_fallback` | eight categories and Miscellaneous | The screen's categories. |
 
-These are the defaults for items whose class or entry doesn't set its own. Players can hide the price line in tooltips with `show_sell_price_in_tooltips = false` in `config/variable_economy_market-client.toml`. Which item data doesn't stop a copy counting as plain is core's `ignored_components` setting. Every setting, with its range, is in the [admin guide](docs/admin-guide.md#server-config).
+These are the defaults for items whose class or entry doesn't set its own. Admins can also change them in game with `/market admin config set` (level 4). Players can hide the price line in tooltips with `show_sell_price_in_tooltips = false` in `config/variable_economy_market-client.toml`. Which item data doesn't stop a copy counting as plain is core's `ignored_components` setting. Every setting, with its range, is in the [configuration reference](docs/configuration.md#server-config), and ready-made server configs are in [docs/examples](docs/examples/README.md).
 
 ## Pricing a pack
 
@@ -148,7 +153,7 @@ Prices live in catalog files: JSON in any datapack at `data/<namespace>/market/<
 }
 ```
 
-An entry's fields are `item`, `base_price`, `class`, `markup`, `sell_fee`, `can_sell`, `can_buy`, `start_stock`, `unlimited_stock`, `dynamic`, `min_buy_markup`, and the price movement fields `sell_impact`, `buy_impact`, `recovery`, `floor` and `ceiling`. A file's `defaults` apply to all its entries, and `"required_mods"` skips the file when a mod is missing. The [admin guide](docs/admin-guide.md#catalog-fields) explains each field.
+An entry's fields are `item`, `base_price`, `class`, `markup`, `sell_fee`, `can_sell`, `can_buy`, the stock fields `stock_policy` (`finite`, `player_supplied` or `unlimited`), `start_stock`, `min_stock`, `max_stock`, `overflow`, `target_stock` and `restock`, the pricing fields `pricing` (the pricing provider: `price_factor`, `fixed`, `stock_based`, `supply_demand`, or `expression` for your own formula), `min_price` and `max_price`, and the price movement fields `dynamic`, `min_buy_markup`, `sell_impact`, `buy_impact`, `recovery`, `floor` and `ceiling`. A file's `defaults` apply to all its entries, and `"required_mods"` skips the file when a mod is missing. The [configuration reference](docs/configuration.md#catalog-fields) explains each field, and [docs/examples](docs/examples/README.md) has catalog files for each stock policy and pricing provider.
 
 When several files list one item, each higher file changes only the fields it sets. From weakest to strongest: the server config, the item's class, the built-in prices, mods' own price files, the config folder, other datapacks, then tag rules and in-game edits. So an admin's change always wins, and changing one built-in price needs only `{ "item": "minecraft:diamond", "base_price": 600 }`.
 
@@ -159,12 +164,12 @@ A class gives a group of items the same price behaviour. The built-in ones:
 | Class | For | Stock | Markup | Units sold to drop the price 10% |
 | --- | --- | --- | --- | --- |
 | `common_resource` | Raw materials gathered in bulk: stone, logs, sand | unlimited | 0.5 | ~530 |
-| `common_processed` | Common items made from those: planks, glass, ingots | normal | 0.4 | ~210 |
+| `common_processed` | Common items made from those: planks, glass, ingots | finite | 0.4 | ~210 |
 | `farmable` | Crops and mob drops that farms produce endlessly | unlimited | 0.5 | ~105 |
-| `rare_resource` | Scarce raw materials: diamonds, ancient debris | normal | 1.0 | ~21 |
-| `rare_processed` | Valuable made items: netherite, precision mechanisms | normal | 1.0 | ~35 |
-| `rare_loot` | Found, not made: music discs, enchanted books, totems | normal | 1.5 | ~5 |
-| `unique` | One-of-a-kind: nether stars, dragon eggs | normal | 2.0 | 1–2 |
+| `rare_resource` | Scarce raw materials: diamonds, ancient debris | finite | 1.0 | ~21 |
+| `rare_processed` | Valuable made items: netherite, precision mechanisms | finite | 1.0 | ~35 |
+| `rare_loot` | Found, not made: music discs, enchanted books, totems | finite | 1.5 | ~5 |
+| `unique` | One-of-a-kind: nether stars, dragon eggs | finite | 2.0 | 1–2 |
 
 Rare classes also recover more slowly. You can change these or add your own in `market_classes/` files.
 
@@ -288,7 +293,7 @@ The [add-on guide](docs/api.md) covers every method, result and event, with a co
 | You are | Read |
 | --- | --- |
 | A player | [Player guide](docs/player-guide.md) |
-| A server admin | [Admin guide](docs/admin-guide.md) |
+| A server admin | [Admin guide](docs/admin-guide.md), [Configuration reference](docs/configuration.md), [Example configurations](docs/examples/README.md) |
 | A mod or modpack author | [Add-on guide](docs/api.md) |
 | Reading the code | [Architecture](docs/architecture.md) |
 

@@ -175,8 +175,8 @@ final class BuyTab extends Tab {
         Categories categories = screen.categories();
         Categories.Category only = category.equals(BrowseTab.ALL) ? null
                 : categories.all().stream().filter(c -> c.id().equals(category)).findFirst().orElse(null);
-        // Every item the market sells, out of stock too, so the stock shows.
-        catalog.rebuild(query, MarketListing.Filter.CAN_SELL, sort, row -> row.canBuy()
+        // Every item the market sells, out of stock too, so the stock shows, whether or not it buys the item back.
+        catalog.rebuild(query, null, sort, row -> row.canBuy()
                 && (only == null || categories.contains(only, BuiltInRegistries.ITEM.get(row.item()))));
     }
 

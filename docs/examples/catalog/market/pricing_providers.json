@@ -1,0 +1,35 @@
+{
+  "entries": [
+    {
+      "item": "minecraft:emerald",
+      "base_price": 100,
+      "markup": 0.25,
+      "pricing": "fixed"
+    },
+    {
+      "item": "minecraft:gold_ingot",
+      "base_price": 48,
+      "class": "common_processed",
+      "pricing": "price_factor",
+      "sell_impact": 0.001,
+      "buy_impact": 0.001
+    },
+    {
+      "item": "minecraft:redstone",
+      "base_price": 4,
+      "class": "common_resource",
+      "stock_policy": "finite",
+      "start_stock": 512,
+      "max_stock": 4096,
+      "pricing": { "provider": "stock_based", "elasticity": 0.6, "reference_stock": 512 },
+      "min_price": 1,
+      "max_price": 16
+    },
+    {
+      "item": "minecraft:wheat",
+      "base_price": 2,
+      "class": "farmable",
+      "pricing": { "provider": "supply_demand", "depth": 512 }
+    }
+  ]
+}

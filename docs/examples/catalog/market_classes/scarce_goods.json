@@ -1,0 +1,11 @@
+{
+  "description": "Goods the market keeps little of: it starts with a few, restocks slowly, and prices follow the stock.",
+  "markup": 0.75,
+  "sell_fee": 0.05,
+  "stock_policy": "finite",
+  "start_stock": 8,
+  "max_stock": 64,
+  "target_stock": 16,
+  "restock": 1,
+  "pricing": { "provider": "stock_based", "elasticity": 0.8, "reference_stock": 16 }
+}

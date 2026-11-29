@@ -193,6 +193,10 @@ public final class StockPolicyTests {
             helper.assertValueEqual(MarketSync.shipment(f.player, request).result(), Result.SELL_DISABLED, "refused whole");
             helper.assertValueEqual(f.count(Items.IRON_INGOT), 2L, "nothing sold");
             helper.assertFalse(MarketSync.catalogFor(f.player).bulkSelling(), "the screen is told, and greys out Sell all");
+            // The screen sells only through the bin, so a single sale from it is refused too.
+            helper.assertValueEqual(MarketSync.trade(f.player, new MarketPayloads.TradeRequest(false, key(Items.IRON_INGOT), 2, 0)).result(),
+                    Result.SELL_DISABLED, "a sale from the screen");
+            helper.assertValueEqual(f.count(Items.IRON_INGOT), 2L, "nothing sold from the screen either");
         } finally {
             MarketConfig.BULK_SELLING.set(before);
         }

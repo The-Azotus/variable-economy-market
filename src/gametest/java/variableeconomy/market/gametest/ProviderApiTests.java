@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 
+import variableeconomy.market.gametest.examples.RecentDemandProvider;
 import static variableeconomy.market.gametest.CoreTestSupport.*;
 import static variableeconomy.market.gametest.FormulaTests.formula;
 import static variableeconomy.market.gametest.FormulaTests.iron;

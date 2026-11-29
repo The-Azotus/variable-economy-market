@@ -1,4 +1,4 @@
-package variableeconomy.market.gametest;
+package variableeconomy.market.gametest.examples;
 
 import net.minecraft.resources.ResourceLocation;
 import variableeconomy.market.api.pricing.PricingApi;

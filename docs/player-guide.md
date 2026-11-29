@@ -18,7 +18,7 @@ On a wide window, an item you click shows its details beside the list. On a narr
 
 Browse is for finding items and seeing what they cost. On the left, choose what the list shows (on a smaller window, the **Category** button cycles through the same choices):
 
-- **Recent**: the items bought from or sold to the market in the last four hours, the most recently traded first. Each row shows how many players sold to the market (**Sold**) and bought from it (**Bought**) in that time, what one costs to buy now, and when it was last traded. So when someone sells something rare or expensive, you see it here without searching for it. Only the numbers are shown, never who traded. The list refreshes every 30 seconds.
+- **Recent**: the items bought from or sold to the market in the last four hours, the most recently traded first. Each row shows how many units players sold to the market (**Sold**) and bought from it (**Bought**) in that time, what one costs to buy now, and when it was last traded. So when someone sells something rare or expensive, you see it here without searching for it. Only the numbers are shown, never who traded. The list refreshes every 30 seconds.
 - **All items**: the whole catalog.
 - **A category**, such as *Ores and Minerals* or *Farming and Food*. An item can be in more than one. The server decides the categories; modded items are sorted in too.
 
@@ -40,7 +40,7 @@ The view, sort and filter you pick stay the same the next time you open the mark
 Click an item to see its details:
 
 - its buy and sell price for the next one;
-- its stock (as `12 / 64` when the market holds at most 64);
+- its stock, what you can buy (as `12 / 64` when the market holds at most 64; an item whose market keeps some back shows only what's for sale);
 - how many you hold;
 - how many were bought and sold in the last four hours, and the average price of the last purchase and the last sale;
 - a chart of its buy price (yellow) and sell price (green). Hover over the chart for the prices at that time.

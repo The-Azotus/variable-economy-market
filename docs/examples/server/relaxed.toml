@@ -1,0 +1,19 @@
+# A relaxed market: everything is always for sale, prices barely move, and nothing is kept back.
+# Copy the values you want into config/variable_economy_market-server.toml.
+
+[pricing]
+	sell_impact = 0.0002
+	buy_impact = 0.0002
+	recovery = 0.1
+	provider = "price_factor"
+
+[defaults]
+	markup = 0.3
+	sell_fee = 0.0
+
+[stock]
+	policy = "UNLIMITED"
+
+[transactions]
+	partial_purchases = false
+	bulk_selling = true

@@ -16,7 +16,7 @@ Java 21 and NeoForge 21.1 for Minecraft 1.21.1. Gradle's toolchain finds or down
 **Tasks.**
 
 - `gradlew build` compiles, runs `checkModuleBoundaries` (see [Modules and their boundaries](#modules-and-their-boundaries)), and builds the jar, the sources jar and the javadoc jar in `build/libs/`. The javadoc covers only `variableeconomy.market.api` and its subpackages, with doclint on, so a broken link or bad HTML in its javadoc fails the build.
-- `gradlew runGameTestServer` runs the market's GameTests (207 today) with core loaded, then `checkGameTestLog`, which fails if the run loaded other mods of ours than core and the market, or logged an error, or a warning of ours, before its tests began (its report is `build/reports/gameTestLog.txt`). Every run loads the optional mods (Create, and core's FTB Teams, ProgressiveStages and KubeJS); `-PwithoutMods=all` (or a comma list of `create`, `ftbteams`, `progressivestages`, `kubejs`) leaves them out, with a test world of its own. Worlds are in `run-gametest/`, or `run-gametest-without-<mods>/`. The run's `config/` starts from `src/gametest/config/`: a ProgressiveStages stage locking the dragon egg, which test players never have, so that mod doesn't write its own example stages (whose locks would touch the tests) and the tests can check a real lock.
+- `gradlew runGameTestServer` runs the market's GameTests (224 today) with core loaded, then `checkGameTestLog`, which fails if the run loaded other mods of ours than core and the market, or logged an error, or a warning of ours, before its tests began (its report is `build/reports/gameTestLog.txt`). Every run loads the optional mods (Create, and core's FTB Teams, ProgressiveStages and KubeJS); `-PwithoutMods=all` (or a comma list of `create`, `ftbteams`, `progressivestages`, `kubejs`) leaves them out, with a test world of its own. Worlds are in `run-gametest/`, or `run-gametest-without-<mods>/`. The run's `config/` starts from `src/gametest/config/`: a ProgressiveStages stage locking the dragon egg, which test players never have, so that mod doesn't write its own example stages (whose locks would touch the tests) and the tests can check a real lock.
 - `gradlew runClient` / `runServer`: a dev client or server with core and the market.
 - `gradlew publishToMavenLocal` publishes `variableeconomy:market:<mod_version>` with its sources and javadoc jars. The contracts add-on builds against its API this way. The POM names no dependencies: an add-on declares core itself.
 
@@ -29,6 +29,8 @@ Java 21 and NeoForge 21.1 for Minecraft 1.21.1. Gradle's toolchain finds or down
 - `marketEventsDuring(body)` records the market's events while `body` runs.
 - `assertScreenFollowsTheBlock`, `assertRecipeAndFacing`, `assertSolidAndDropsItself` and `assertOwnNamespace` check the block and the lang file.
 - A test that writes files makes its own folder with `Files.createTempDirectory` and removes it with `deleteTree` in a `finally`.
+
+Three kinds of test read files rather than code: `UpgradeTests` reads a world, a backup and a spreadsheet saved by the released 0.6.2 (in `src/gametest/resources/variable_economy_market_tests/world_0_6_2/`), so a change that breaks loading older worlds fails; `ExampleTests` loads every file in `docs/examples/`, which the build copies into the GameTests' resources; and the example pricing providers in `gametest.examples`, linked from the add-on guide, are registered and traded by `IntegrityTests`.
 
 ## Packages
 
@@ -151,7 +153,7 @@ Every catalog field is listed once, in `catalog.Fields.ALL`: its name, kind, ran
 1. Add it to `Fields.ALL`. A server-wide default goes in `MarketConfig` (handed to `MarketSettings` in `MarketConfig.install`) and in `Fields.serverDefault`.
 2. `CatalogEntry`: hold the resolved value (in the record, or in `StockRules` for a stock field), read it in `CatalogEntry.fromJson`, and add it to `CatalogJson.value`. A rule between two fields goes in `fromJson` (or `stockProblem`) and in `MarketCatalog.PAIRED_FIELDS`, with the field at fault named first in the message.
 3. The rule itself goes in the service, following the order above (stock rules in `StockLedger`), and anything the screen needs goes in `MarketPayloads.Row`. If another add-on needs it, add it to the market API (as `MarketQuote.itemClass` is, for contracts).
-4. The [Catalog fields](admin-guide.md#catalog-fields) and [Spreadsheet format](admin-guide.md#spreadsheet-format) tables in the admin guide. The GameTest `everyFieldRoundTripsThroughJson` fails until the field is in its JSON.
+4. The [Catalog fields](configuration.md#catalog-fields) and [Spreadsheet format](configuration.md#spreadsheet-format) tables in the configuration reference. The GameTest `everyFieldRoundTripsThroughJson` fails until the field is in its JSON.
 
 ## Design notes
 

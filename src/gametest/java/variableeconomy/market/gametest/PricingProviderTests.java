@@ -244,8 +244,8 @@ public final class PricingProviderTests {
         PricingEngine.Priced priced = PricingEngine.simulated(limited, ProviderState.EMPTY, OptionalLong.of(10));
         helper.assertValueEqual(PricingEngine.sell(priced, 1).total(), 40L, "32 raised to min_price");
         helper.assertValueEqual(PricingEngine.buy(priced, 1).total(), 45L, "48 lowered to max_price");
-        helper.assertValueEqual(PricingEngine.lowestUnitCharge(priced).orElseThrow().compareTo(BigDecimal.valueOf(48)), 0,
-                "the provider's own bound is above min_price");
+        helper.assertValueEqual(PricingEngine.lowestUnitCharge(priced).orElseThrow().compareTo(BigDecimal.valueOf(45)), 0,
+                "the provider's own bound (48) is held to max_price, as every charge is");
         TestProvider upsideDown = new TestProvider(rl("upside_down"), () -> UnitPrices.of(BigDecimal.TEN, BigDecimal.ONE), false);
         withProvider(upsideDown, () -> {
             PricingEngine.Priced p = PricingEngine.simulated(iron(new PricingSpec(upsideDown.id(), new JsonObject()), Optional.of(3.0),

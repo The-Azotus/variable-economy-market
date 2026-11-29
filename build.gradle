@@ -26,3 +26,10 @@ dependencies {
     runWith('progressivestages')
     runWith('kubejs')
 }
+
+// The docs' example configurations go into the GameTests' resources, so a test loads every one of them.
+tasks.named('processGametestResources', ProcessResources) {
+    from('docs/examples') {
+        into 'variable_economy_market_tests/examples'
+    }
+}

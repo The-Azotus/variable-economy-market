@@ -5,7 +5,7 @@ This guide is for server admins running the market add-on of Variable Economy. I
 - how players reach the market
 - how to price items, from a spreadsheet, catalog files or in-game commands
 - item classes, which give groups of items shared pricing behaviour
-- how prices move, every catalog field and config option, and every `/market` command
+- how prices move, and every `/market` command; every catalog field, config option and formula variable is in the [configuration reference](configuration.md)
 
 For what players see, read the [player guide](player-guide.md). For mods that build on the market, and for connecting other mods to it with data files, commands or Java, read the [add-on guide](api.md). The bank, coins, accounts, `/pay`, the leaderboard, the audit log, money-supply stats and the KubeJS bindings are Variable Economy's core: see [core's admin guide](https://github.com/The-Azotus/variable-economy-core/blob/main/docs/admin-guide.md).
 
@@ -123,7 +123,7 @@ Items whose imported field is also set by an in-game edit or a [tag rule](#tag-r
 
 The import also lists items a higher catalog file still changes. For example, an import into the config folder doesn't override an earlier import into the world's datapack, which sits above the config folder. `/market admin info <item>` shows which file it is; delete or edit that file to let the imported value through.
 
-The [spreadsheet format](#spreadsheet-format) section has the details on columns and what the importer accepts.
+The [spreadsheet format](configuration.md#spreadsheet-format) section has the details on columns and what the importer accepts.
 
 ### Suggesting prices from recipes
 
@@ -254,7 +254,7 @@ config/variable_economy/catalog/
 ```
 
 - The files are the same format as in a datapack; there's no `pack.mcmeta` or `data/` folder to set up. The mod creates both folders on first start.
-- **Filling it:** write files by hand ([Catalog files](#catalog-files) has the format, and [Changing a built-in price](#changing-a-built-in-price) a one-line example), or import a spreadsheet straight into it with `/market admin import "<path>" config`. The import writes `market/imported_<modid>.json`, one per mod; see [Pricing from a spreadsheet](#pricing-from-a-spreadsheet) for the steps and the [spreadsheet format](#spreadsheet-format) for the columns.
+- **Filling it:** write files by hand ([Catalog files](#catalog-files) has the format, and [Changing a built-in price](#changing-a-built-in-price) a one-line example), or import a spreadsheet straight into it with `/market admin import "<path>" config`. The import writes `market/imported_<modid>.json`, one per mod; see [Pricing from a spreadsheet](#pricing-from-a-spreadsheet) for the steps and the [spreadsheet format](configuration.md#spreadsheet-format) for the columns.
 - **Priority:** `/datapack list` shows packs lowest priority first, and a pack listed later overrides one listed earlier. The folder sits just above the built-in packs: the built-in prices and the mods' own data (`vanilla`, `mod_data`, `mod/<modid>`). Other datapacks are normally above it, whichever mod adds them: the world's datapacks, the example catalog, and packs from mods such as OpenLoader, Paxi or KubeJS. So the folder sets the pack-wide prices, and any datapack can still change them. A pack that sits below a built-in pack is below the folder too: a world datapack enabled with `/datapack enable … first`, a built-in pack disabled and enabled again with `… last`, or another mod's optional pack that it adds at the bottom of the list.
 - **Order inside the folder:** files apply in name order, so a hand-written `my_prices.json` changes what `imported_<modid>.json` sets, while a file that sorts before `imported_` is replaced by the import without a word. The import lists the items a later file such as `my_prices.json` changes, among those "changed by a higher catalog file".
 - File names may use only lowercase letters, digits, `_`, `-` and `.`; a file with another name is skipped with a warning. In `/market admin info`, a file `market/my_prices.json` shows as `file config:my_prices`.
@@ -390,7 +390,7 @@ These commands need operator level 2. Items can be typed with tab completion, su
 | Command | What it does |
 | --- | --- |
 | `/market admin setprice <item> <price>` | Sets the base price. Also lists an item that isn't on the market yet. |
-| `/market admin set <item> <field> <value>` | Sets any [catalog field](#catalog-fields), such as `set minecraft:diamond markup 0.25`, `set minecraft:dirt can_buy false` or `set minecraft:diamond class rare_loot`. |
+| `/market admin set <item> <field> <value>` | Sets any [catalog field](configuration.md#catalog-fields), such as `set minecraft:diamond markup 0.25`, `set minecraft:dirt can_buy false` or `set minecraft:diamond class rare_loot`. |
 | `/market admin unset <item> <field>` | Drops one of your edits, so tag rules and the catalog files decide that field again. |
 | `/market admin remove <item>` | Takes the item off the market. Its stock is kept for if you list it again. |
 | `/market admin revert <item>` | Drops all your edits for the item, back to what the catalog files and tag rules say. |
@@ -481,19 +481,7 @@ Automatic backups (taken before a restore or a prune) are kept up to the newest 
 
 Every listed item has a `stock_policy`:
 
-| Policy | Players buy | Players sell | Restocks |
-| --- | --- | --- | --- |
-| `finite` (the default) | from the stock, down to `min_stock` | into the stock, up to `max_stock` | with `restock` and `target_stock` |
-| `player_supplied` | from the stock, all of it | into the stock, up to `max_stock` | never |
-| `unlimited` | always; the stock isn't used | the items leave the game | — |
-
-- **`start_stock`** is given the first time an item is listed (finite and player-supplied). Later changes don't touch an existing stock; use `/market admin setstock`.
-- **`max_stock`** (−1, the default, for no limit) caps the stock. `overflow` says what a sale above it does: `refuse` (the default) refuses the sale, so nothing changes and the screen greys out Sell; `destroy` pays for every unit and the stock stops at the maximum. A stock an admin set above the maximum is never lowered by a sale.
-- **`min_stock`** (finite only) is kept back: players can buy only what's above it, and the screen shows only that.
-- **`restock`** and **`target_stock`** (finite only): at each recovery step (`interval_ticks`, one minute by default) the stock grows by `restock` units until it reaches `target_stock`. It only ever goes up, and creates items, never money. `target_stock` can't be above `max_stock`.
-- `min_stock`, `target_stock` and `start_stock` must be no more than `max_stock` when there is one; these are checked only where the policy uses them, so switching policy never makes an item fail. A field the policy ignores (`min_stock` on a player-supplied item, say) is listed by `/market admin diagnose`.
-- Pricing works the same under every policy. Only `unlimited` changes it: buying never moves an unlimited item's price, and `min_buy_markup` applies.
-- `unlimited_stock: true` is the older way to write `stock_policy: unlimited` (and `false`, `finite`). It still works everywhere; where one layer sets both, `stock_policy` wins with a warning.
+Three policies: `finite` (the default), a stock with optional limits and restocking; `player_supplied`, only what players sell; and `unlimited`, always in stock. Their rules (`start_stock`, `min_stock`, `max_stock`, `overflow`, `target_stock`, `restock`) are in the [configuration reference](configuration.md#stock-policies).
 
 With the server config's `transactions.partial_purchases` on, a purchase of more than there is buys what there is instead of being refused.
 
@@ -516,13 +504,7 @@ With the server config's `transactions.partial_purchases` on, a purchase of more
 
 An item's `pricing` says how it's priced. Every provider prices one unit at a time, so a large order moves the price as it goes, and the order's total is rounded once (down when the market pays, up when it charges).
 
-| Provider | Prices | Settings in `pricing` |
-| --- | --- | --- |
-| `price_factor` (the default) | [Supply and demand](#supply-and-demand): a factor that each sale lowers and each purchase raises, recovering toward normal over time. | none: it reads the fields `sell_impact`, `buy_impact`, `recovery`, `floor`, `ceiling` and `min_buy_markup` |
-| `fixed` | Always the base price, less `sell_fee` or plus `markup`. Every item with `dynamic: false` is priced this way, whatever its `pricing`. | none |
-| `stock_based` | From the market's stock: `base × (reference_stock ÷ stock)^elasticity`, held between `floor` and `ceiling`. An item is dear when the market holds little and cheap when it holds a lot; unlimited stock is priced at base. | `elasticity` (0–5, default 0.5); `reference_stock`, the stock at which the price is normal (default `target_stock`, else half of `max_stock`, else 64) |
-| `supply_demand` | From recent demand: units bought minus units sold, fading toward 0 by `recovery` at each step. `depth` more units bought than sold doubles the price; as many more sold halves it; held between `floor` and `ceiling`. | `depth` (default 256) |
-| `expression` | From your own [formulas](#formulas). | `formula`, or `buy_formula` and `sell_formula`; `window` (minutes, 1–240, default 60) |
+Five are built in: `price_factor` (the default, [supply and demand](#supply-and-demand)), `fixed`, `stock_based` (from the stock), `supply_demand` (from recent demand) and `expression` (your own [formulas](#formulas)). Each one's settings are in the [configuration reference](configuration.md#pricing-providers).
 
 Write it as an object, or just the provider's name:
 
@@ -555,63 +537,14 @@ The `expression` provider prices from formulas you write in `pricing`:
 - **`formula`** is a price before fees: the market pays it less `sell_fee` and charges it plus `markup`, as for the other providers. Or give **`buy_formula`** (what a player pays per unit to buy) **and `sell_formula`** (what a player gets per unit for selling), and the fields' fees aren't added. A charge below the payout is raised to it, and `diagnose` warns.
 - **Each unit is priced in turn.** A sale sees the market as it is before the unit, and a purchase as it will be after it (one fewer in stock, one more bought, the factor raised), so buying a batch and selling it back walks the same values. Later units of an order see the earlier ones.
 - **The factor.** Formula pricing keeps a supply-and-demand factor, `price_factor`, that moves exactly as the `price_factor` provider's does (the item's `sell_impact`, `buy_impact`, `recovery`, `floor` and `ceiling`). A formula that doesn't read it isn't affected by it.
-- **Operators:** `+ - * /`, `^` (power: binds tightest and to the right, so `-2^2` is −4), parentheses, `< <= > >= == !=`, `&&`, `||`, `!` (true is 1, false 0), and `condition ? a : b`.
-- **Functions:** `min(a, b, …)`, `max(a, b, …)`, `clamp(x, low, high)`, `abs`, `sqrt`, `log` (natural), `log10`, `exp`, `pow(a, b)`, `floor`, `ceil`, `round`, `if(condition, a, b)`, and `bought(minutes)`, `sold(minutes)`: units players bought or sold in the last so many minutes (up to 240).
-- **Variables:**
-
-| Variable | Value |
-| --- | --- |
-| `base_price`, `markup`, `sell_fee`, `floor`, `ceiling` | the item's fields |
-| `min_price`, `max_price` | the item's fields, 0 when unset |
-| `price_factor` | the formula's factor, 1.0 at rest |
-| `stock` | the market's stock at this unit. For unlimited items, `target_stock`, else `max_stock`, else 64 |
-| `start_stock`, `min_stock` | the item's fields |
-| `max_stock`, `target_stock` | the item's fields, 0 when unset |
-| `stock_ratio` | `stock ÷ max_stock`, else `stock ÷ target_stock`, else 1 (and 1 for unlimited items) |
-| `unlimited` | 1 if the item's stock is unlimited, else 0 |
-| `recent_bought`, `recent_sold` | units players bought or sold in the item's `window` (minutes, default 60) |
-| `net_volume` | `recent_bought − recent_sold` |
-| `last_buy_price`, `last_sell_price` | a unit's average cost in the last purchase, or payout in the last sale; the base price if there hasn't been one |
-| `ticks_since_trade` | game ticks since the item's formula state last changed |
-| `is_buy` | 1 when pricing a purchase, 0 for a sale |
-
-- **Checked when the catalog loads.** A formula that doesn't parse, or names an unknown variable or function, or calls a function with the wrong number of arguments, refuses the entry with what's wrong and the character it's at. At most 1,000 characters and 64 levels of nesting.
+- **The language** (operators, functions and every variable a formula can read) is in the [configuration reference](configuration.md#formula-language).
 - **Checked at every trade.** A formula that divides by zero, or gives something that isn't a number or a negative price, refuses the trade ("The market can't price that item right now") and the log says which formula.
 - **Try it first:** `/market admin pricing test <item> <formula>` evaluates a formula against an item as it is now (as a sale) and changes nothing.
 - Formulas are worked out in ordinary floating point and then held to exact decimals like every price; the difference is far below a bit.
 
 ## Catalog fields
 
-Prices are whole numbers of **bits**, the unit of core's bank and coins. These fields are used in catalog files, spreadsheet columns and `/market admin set`.
-
-| Field | Default | What it does |
-| --- | --- | --- |
-| `item` | *required* | The exact item ID, such as `minecraft:iron_ingot`. Enchanted, damaged or renamed copies are never accepted (apart from data listed in the `ignored_components` setting of core's server config, `config/variable_economy-server.toml`). |
-| `class` | server config `default_class` (none) | An [item class](#item-classes) that fills in the fields nothing else sets, such as `rare_resource`. |
-| `replace` | `false` | Catalog files only: `true` starts the entry over instead of changing only the fields it sets on an entry from a lower file. See [Catalog files](#catalog-files). |
-| `base_price` | *required*, unless a lower file already lists the item ([Changing a built-in price](#changing-a-built-in-price)) | What the market pays for one unit at normal supply, in bits. At least 1; 0 or below means "not priced yet". |
-| `markup` | server config (`0.5`) | Added on top when the market sells. `0.5` means buyers pay 150% of base. 0 to 1000. |
-| `sell_fee` | server config (`0.0`) | Fraction kept back from what the market pays, such as `0.1` for 10%. Nobody receives it; it's a money sink. 0 to 0.99. |
-| `can_sell` | server config (`true`) | Whether players may sell this item to the market. |
-| `can_buy` | server config (`true`) | Whether players may buy this item from the market. |
-| `stock_policy` | server config (`finite`) | `finite`, `player_supplied` or `unlimited`; see [Stock policies](#stock-policies). `unlimited_stock: true` is the older name for `unlimited`. |
-| `start_stock` | server config (`0`) | Stock given only the first time the item appears. Later changes don't affect existing stock; use `/market admin setstock`. |
-| `min_stock` | server config (`0`) | Finite only: kept back from buyers. |
-| `max_stock` | server config (`-1`, no limit) | The most the market holds. |
-| `overflow` | server config (`refuse`) | What a sale above `max_stock` does: `refuse` or `destroy`. |
-| `target_stock` | none | Finite only: restocking stops here. |
-| `restock` | `0` | Finite only: units added at each recovery step, up to `target_stock`. |
-| `pricing` | server config (`price_factor`) | The [pricing provider](#pricing-providers) and its settings, such as `{ "provider": "stock_based", "elasticity": 0.8 }`, or just `"stock_based"`. Replaced whole by a stronger layer. |
-| `min_price`, `max_price` | none | The least and most one unit may pay or cost, in bits. |
-| `dynamic` | server config (`true`) | Whether supply and demand move this item's price. `false` keeps it fixed at base (the `fixed` provider). |
-| `min_buy_markup` | same as `markup` | Unlimited items only: the lowest markup the buy price can fall to as players sell the item. If you set it, it must be above 0 and no higher than `markup`. |
-| `sell_impact` | server config | How much each unit sold lowers the price. See [Supply and demand](#supply-and-demand). |
-| `buy_impact` | server config | How much each unit bought raises the price. |
-| `recovery` | server config | How quickly the price returns to base. |
-| `floor` | server config | The lowest the price factor can fall, 0.001 to 1. |
-| `ceiling` | server config | The highest the price factor can rise, 1 to 1000. |
-
-There are no `contract_*` fields. Contracts are defined by the [contracts add-on](https://github.com/The-Azotus/variable-economy-contracts)'s own contract definitions, which can ask for items by market class and pay a multiple of an item's `base_price`.
+Every field, its default and its range are in the [configuration reference](configuration.md#catalog-fields). These fields are used in catalog files, spreadsheet columns and `/market admin set`.
 
 ## Supply and demand
 
@@ -656,28 +589,7 @@ With the market installed, every player's item tooltips show what the market pay
 
 The market's server config is `config/variable_economy_market-server.toml`, created on first start. Changes apply when you save the file: prices are recalculated, the round-trip check runs again (see [Keeping it fair](#supply-and-demand)), and open screens and tooltips get the new prices and order limit. Changing `interval_ticks` while the server runs re-counts the recovery steps of every price that is away from base, so those prices jump once to where the new interval would have brought them. A key such as `pricing.floor` is `floor` in the file's `[pricing]` section. Catalog entries can override everything in `[pricing]` except `interval_ticks`, and every value in `[defaults]` and `[stock]`.
 
-| Option | Default | Range | What it does |
-| --- | --- | --- | --- |
-| `access_mode` | `COMMAND_AND_BLOCK` | `COMMAND_AND_BLOCK`, `BLOCK_ONLY` | How players reach the market: by command and block, or by the Market Terminal only; see [Letting players in](#letting-players-in). |
-| `max_quantity_per_request` | 640 | 1 – 1,000,000 | Largest quantity one buy or sell can move. |
-| `pricing.sell_impact` | 0.0005 | 0 – 0.5 | Each unit sold multiplies the factor by `1 − sell_impact`. At the default, selling 640 drops a price to about 73%. |
-| `pricing.buy_impact` | 0.0005 | 0 – 0.5 | Each unit bought multiplies the factor by `1 + buy_impact`. Keep it close to `sell_impact`; see [Keeping it fair](#supply-and-demand). |
-| `pricing.recovery` | 0.05 | 0 – 1 | Fraction of the gap back to 1.0 closed at each step. |
-| `pricing.interval_ticks` | 1200 | 1 – 1,728,000 | Game ticks between recovery steps. 20 ticks is 1 second. |
-| `pricing.floor` | 0.2 | 0.001 – 1 | Lowest factor selling can reach. |
-| `pricing.ceiling` | 5.0 | 1 – 1000 | Highest factor buying can reach. |
-| `pricing.provider` | `price_factor` | a provider's name | The [pricing provider](#pricing-providers) of items that name none. An unknown name falls back to `price_factor`. |
-| `defaults.markup`, `defaults.sell_fee` | 0.5, 0.0 | as the fields | The markup and sell fee of items nothing else sets them for. |
-| `defaults.can_sell`, `defaults.can_buy`, `defaults.dynamic` | true | | The same for these fields. |
-| `defaults.default_class` | `""` | a class name | The class of entries that name none. Empty for none. |
-| `stock.policy` | `FINITE` | `FINITE`, `PLAYER_SUPPLIED`, `UNLIMITED` | The default [stock policy](#stock-policies). |
-| `stock.start_stock`, `stock.min_stock` | 0 | 0 or more | Their defaults. |
-| `stock.max_stock` | -1 | -1 or more | The default maximum stock; -1 for none. |
-| `stock.overflow` | `REFUSE` | `REFUSE`, `DESTROY` | What a sale above the maximum does. |
-| `transactions.partial_purchases` | false | | A purchase above the stock buys what there is instead of being refused. |
-| `transactions.bulk_selling` | true | | Whether players may sell from the Shipping Bin: many items at once, all or nothing. Off, the bin's **Sell all** is greyed out and says why. |
-| `browse.categories` | the nine below | category names or tag IDs | The categories the screen offers, in order; see [Categories](#categories). |
-| `browse.creative_tab_fallback` | vanilla's tabs | `category=creative_tab_id` | The category an item in no category tag gets from a creative tab it's on. |
+Every option, its default and its range are in the [configuration reference](configuration.md#server-config).
 
 ### Categories
 
@@ -742,34 +654,7 @@ Which item data doesn't stop a copy counting as plain, for market sales and the 
 
 ## Spreadsheet format
 
-`items.csv` columns, in export order:
-
-| Column | Used on import? | Notes |
-| --- | --- | --- |
-| `item_id` | Yes, required | The item to list. |
-| `mod_id`, `display_name`, `max_stack_size`, `in_catalog` | No | For your reference while pricing. |
-| `base_price` | Yes, required | Whole number, 1 or more. Blank means "don't import this row". |
-| `class` | Yes | An [item class](#item-classes), such as `rare_resource`. Blank means none. |
-| `markup`, `sell_fee`, `can_sell`, `can_buy`, `stock_policy`, `start_stock`, `min_stock`, `max_stock`, `overflow`, `target_stock`, `restock`, `pricing`, `min_price`, `max_price`, `dynamic`, `min_buy_markup` | Yes | Blank means "use the class's value, or else the default". An `unlimited_stock` column (`true`/`false`), from older exports, still imports. |
-| `sell_impact`, `buy_impact`, `recovery`, `floor`, `ceiling` | Yes | Per-item overrides; blank means "use the class's value, or else the server config". |
-
-The importer is forgiving about how the file was saved:
-
-- **Columns:** any order; extra columns are ignored; header names aren't case-sensitive.
-- **Delimiters:** commas or semicolons, detected from the header row.
-- **Decimals:** a decimal comma works, so `0,5` reads as 0.5.
-- **True/false columns:** `true`/`false`, `yes`/`no` or `1`/`0`.
-- **Quoting and encoding:** quoted fields may contain commas or line breaks; UTF-8 (with or without a byte-order mark) and Excel's Windows encoding are both read.
-
-**Rows are rejected,** with a reason and line number, when:
-
-- the item ID isn't a real item,
-- `base_price` isn't a whole number of 1 or more,
-- a value is out of range or unreadable,
-- `min_buy_markup` or a stock limit breaks its rule, or
-- the same item appears twice.
-
-The rest of the file still imports. The first 15 reasons appear in chat, and all of them in the server log.
+The columns of `items.csv`, and what the importer accepts and rejects, are in the [configuration reference](configuration.md#spreadsheet-format).
 
 ## Troubleshooting
 
@@ -777,7 +662,7 @@ The rest of the file still imports. The first 15 reasons appear in chat, and all
 | --- | --- |
 | `N unpriced market entries (base_price 0 or below) skipped` | Template entries still waiting for a price. Harmless. |
 | `Market file … entry N: unknown item …; skipped` | The item doesn't exist, usually because its mod isn't installed. |
-| `Market file … entry N: <field> must be …; skipped` | A field's value is out of range or of the wrong kind; see [Catalog fields](#catalog-fields). |
+| `Market file … entry N: <field> must be …; skipped` | A field's value is out of range or of the wrong kind; see [Catalog fields](configuration.md#catalog-fields). |
 | `Market file … changes (or replaces) … listed earlier in … of the same pack` | Two files in one datapack, or in the config folder, list the same item; the later name's fields win. |
 | `Market file … entry N: …; skipped (the entry from … stays)` | A change to an item a lower file lists broke a rule; the lower entry is used unchanged. If the change is fine on its own but clashes with a value it didn't set, such as its `min_buy_markup` above the lower file's `markup`, the message goes on `It conflicts with …` and names that value as `from file <id>`, `from file <id> defaults` or `from the item's class or the default`: set that field in your entry too, or add `"replace": true`. The rules that span fields: `min_buy_markup` must be above 0 and no higher than `markup`, and `min_stock`, `target_stock` and `start_stock` no higher than `max_stock`. |
 | `Market file … could not be read` or `Catalog file … could not be read` | The file isn't valid JSON, so the whole file is skipped and lower files' entries stay. The message gives the line and column of the mistake. |
