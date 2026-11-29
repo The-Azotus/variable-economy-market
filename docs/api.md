@@ -58,9 +58,9 @@ configurations {
 
 dependencies {
     compileOnly 'variableeconomy:core:0.6.3'
-    compileOnly 'variableeconomy:market:0.6.2'
+    compileOnly 'variableeconomy:market:0.7.0'
     localRuntime 'variableeconomy:core:0.6.3'
-    localRuntime 'variableeconomy:market:0.6.2'
+    localRuntime 'variableeconomy:market:0.7.0'
 }
 ```
 
@@ -79,9 +79,9 @@ configurations.runtimeClasspath { extendsFrom(localRuntime) }
 
 dependencies {
     compileOnly("variableeconomy:core:0.6.3")
-    compileOnly("variableeconomy:market:0.6.2")
+    compileOnly("variableeconomy:market:0.7.0")
     localRuntime("variableeconomy:core:0.6.3")
-    localRuntime("variableeconomy:market:0.6.2")
+    localRuntime("variableeconomy:market:0.7.0")
 }
 ```
 
