@@ -2,7 +2,7 @@
 
 What changed in each release of the market add-on, for players and server admins. Mod and add-on authors: the API's changes are in the [add-on guide's changelog](docs/api.md#changelog). The changes to Variable Economy as a whole, core and the other add-ons, are in [core's changelog](https://github.com/The-Azotus/variable-economy-core/blob/main/CHANGELOG.md).
 
-## 0.7.0 (unreleased)
+## 0.7.0 (2026-12-01)
 
 Requires core 0.6.3 or a later 0.6.x. A new screen, stock policies, a choice of pricing for each item (formulas included), and admin tools for all of it. With the default settings, prices and stock behave exactly as in 0.6.2.
 

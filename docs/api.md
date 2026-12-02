@@ -516,7 +516,7 @@ Its prices ship in its jar at `data/questcoins/market/questcoins.json`, as in [P
 
 The market's API changes. Core's are in [core's add-on guide](https://github.com/The-Azotus/variable-economy-core/blob/main/docs/api.md).
 
-- **0.7.0 (unreleased):** requires core 0.6.3 or a later 0.6.x. Nothing an add-on calls was removed or renamed; check the meaning of `MarketQuote.factor` and `lowestBuyCost` if you use them, and treat result values you don't know as "didn't happen".
+- **0.7.0 (2026-12-01):** requires core 0.6.3 or a later 0.6.x. Nothing an add-on calls was removed or renamed; check the meaning of `MarketQuote.factor` and `lowestBuyCost` if you use them, and treat result values you don't know as "didn't happen".
   - New package `variableeconomy.market.api.pricing`, version 1: `PricingProvider`, `ProviderInfo`, `ProviderParam`, `PricingContext`, `PriceHistoryView`, `ProviderState`, `UnitPrices`, `PricingException`, `PricingApi` and `RegisterPricingProvidersEvent`. See [Pricing providers](#pricing-providers).
   - New `MarketResult.PRICING_FAILED`: the item's price couldn't be worked out (its pricing provider failed); nothing changed. The price totals (`sellTotal`, `buyTotal`, `normalSellTotal`, `lowestBuyCost`) are empty then, and `quote` too.
   - `MarketQuote.factor` is how the price stands against normal, 1.0 being normal: the supply-and-demand factor for the default `price_factor` pricing, and each other provider's own measure.
