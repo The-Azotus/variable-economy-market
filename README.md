@@ -205,19 +205,18 @@ The market has a server-side Java API in `variableeconomy.market.api` (events in
 
 ### Depending on the market
 
-The released jars are on CurseForge (the market is project 1818103, core 1818087) and can be used through [CurseMaven](https://www.cursemaven.com/):
+Build against core and the market from source: clone [core](https://github.com/The-Azotus/variable-economy-core) and this repository, check out the releases you target (such as core's `v0.6.3` and the market's `v0.7.0`) and run `gradlew publishToMavenLocal` in each, core first. That publishes `variableeconomy:core:<version>` and `variableeconomy:market:<version>` to your local Maven, with their sources and javadoc:
 
 ```groovy
 repositories {
-    exclusiveContent {
-        forRepository { maven { url = 'https://cursemaven.com' } }
-        filter { includeGroup 'curse.maven' }
+    mavenLocal {
+        content { includeGroup 'variableeconomy' }
     }
 }
 
 dependencies {
-    compileOnly 'curse.maven:variable-economy-1818087:<core file id>'
-    compileOnly 'curse.maven:variable-economy-market-1818103:<market file id>'
+    compileOnly 'variableeconomy:core:0.6.3'
+    compileOnly 'variableeconomy:market:0.7.0'
 }
 ```
 
@@ -301,10 +300,7 @@ The [add-on guide](docs/api.md) covers every method, result and event, with a co
 
 Run `gradlew build` with Java 21. Gradle's toolchain finds an installed JDK or downloads one, and the Gradle wrapper (Gradle 9, which runs on Java 17 or newer) is in the repository. The build compiles the mod, checks the module boundary (see [docs/architecture.md](docs/architecture.md)), and puts the jar, a sources jar and a javadoc jar of the API in `build/libs/`.
 
-The market builds against core, and `gradle.properties` says which core:
-
-- `core_source=curseforge` (the default) uses the released core that `core_curseforge_project` and `core_curseforge_file` name, through CurseMaven.
-- `core_source=local` uses `variableeconomy:core:<core_version>` from your local Maven instead: clone [variable-economy-core](https://github.com/The-Azotus/variable-economy-core), check out what you want, and run `gradlew publishToMavenLocal` there first. `-Pcore_source=local` sets it for one build.
+The market builds against core: `variableeconomy:core:<core_version>` (`core_version` is in `gradle.properties`) from your local Maven. Publish it first: clone [variable-economy-core](https://github.com/The-Azotus/variable-economy-core), check out that version's tag (such as `v0.6.3`), and run `gradlew publishToMavenLocal` there. Until you do, the build stops and says so.
 
 Then:
 

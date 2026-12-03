@@ -31,9 +31,7 @@ The market is an optional add-on on every server: a server may have core alone. 
 
 You build against core as well as the market: core's add-on guide, [Depending on Variable Economy](https://github.com/The-Azotus/variable-economy-core/blob/main/docs/api.md#depending-on-variable-economy), has the setup for core and its `neoforge.mods.toml` entry. This section adds the market.
 
-The released jars are on CurseForge, and you can depend on them through [CurseMaven](https://www.cursemaven.com/), with the repository block from core's guide. The market is CurseForge project **1818103**; the market 0.6.2 is `curse.maven:variable-economy-market-1818103:9777973`, and core 0.6.3 `curse.maven:variable-economy-1818087:9777943`. Use those in place of the `variableeconomy:` coordinates below. CurseMaven serves only the mod jars, without sources or javadoc.
-
-For the sources and javadoc, or to build against an unreleased market, publish the market to your local Maven from this repository: clone it, check out the release you target (tags start with `v`), and run `gradlew publishToMavenLocal`. That publishes `variableeconomy:market:<version>`, with the version from `mod_version` in `gradle.properties` (no `v`). It builds against core, so publish core to your local Maven first, from [its repository](https://github.com/The-Azotus/variable-economy-core), the same way. The market's artifact names no dependencies: declare core yourself. Use **0.6.0** or later: 0.5.0, the first version with an API, was Dynamic-Economy, before the mod was renamed and split, and its API is gone (see the [changelog](#changelog)).
+Build against the market from source, as against core: clone this repository, check out the release you target (tags start with `v`, such as `v0.7.0`), and run `gradlew publishToMavenLocal`. That publishes `variableeconomy:market:<version>` to your local Maven, with the version from `mod_version` in `gradle.properties` (no `v`). It builds against core, so publish core to your local Maven first, from [its repository](https://github.com/The-Azotus/variable-economy-core), the same way. The market's artifact names no dependencies: declare core yourself. Use **0.6.0** or later: 0.5.0, the first version with an API, was Dynamic-Economy, before the mod was renamed and split, and its API is gone (see the [changelog](#changelog)).
 
 A sources jar and a javadoc jar are published with it, so your IDE shows the javadoc and the source. The javadoc covers only the market's API packages.
 
@@ -515,6 +513,8 @@ Its prices ship in its jar at `data/questcoins/market/questcoins.json`, as in [P
 ## Changelog
 
 The market's API changes. Core's are in [core's add-on guide](https://github.com/The-Azotus/variable-economy-core/blob/main/docs/api.md).
+
+- **Unreleased:** the guide no longer offers the jars through CurseMaven: build against the market from source, as [Depending on the market](#depending-on-the-market) describes. Nothing in the API changed.
 
 - **0.7.0 (2026-12-01):** requires core 0.6.3 or a later 0.6.x. Nothing an add-on calls was removed or renamed; check the meaning of `MarketQuote.factor` and `lowestBuyCost` if you use them, and treat result values you don't know as "didn't happen".
   - New package `variableeconomy.market.api.pricing`, version 1: `PricingProvider`, `ProviderInfo`, `ProviderParam`, `PricingContext`, `PriceHistoryView`, `ProviderState`, `UnitPrices`, `PricingException`, `PricingApi` and `RegisterPricingProvidersEvent`. See [Pricing providers](#pricing-providers).
